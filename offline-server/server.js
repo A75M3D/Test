@@ -18,6 +18,7 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, qty REAL NOT NULL DEFAULT 0, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sales (id TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ops (op_id TEXT PRIMARY KEY, type TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tombstones (id TEXT PRIMARY KEY);
 `);
 
 const q = {
@@ -33,6 +34,9 @@ const q = {
   seenOp: db.prepare('SELECT op_id FROM ops WHERE op_id = ?'),
   recordOp: db.prepare('INSERT INTO ops (op_id, type, at) VALUES (?, ?, ?)'),
   countProducts: db.prepare('SELECT COUNT(*) AS n FROM products'),
+  addTombstone: db.prepare('INSERT OR IGNORE INTO tombstones (id) VALUES (?)'),
+  clearTombstone: db.prepare('DELETE FROM tombstones WHERE id = ?'),
+  isTombstone: db.prepare('SELECT id FROM tombstones WHERE id = ?'),
 };
 
 function state() {
@@ -63,9 +67,11 @@ const applyOp = transaction((op) => {
     const p = cleanProduct(op.product);
     if (!p) return { ok: false, error: 'بيانات منتج غير صالحة' };
     q.upsertProduct.run({ id: p.id, qty: p.qty, data: JSON.stringify(p) });
+    q.clearTombstone.run(p.id);
   } else if (op.type === 'product.delete') {
     if (typeof op.productId !== 'string') return { ok: false, error: 'منتج غير محدد' };
     q.deleteProduct.run(op.productId);
+    q.addTombstone.run(op.productId);
   } else if (op.type === 'sale.create') {
     const qty = Number(op.qty);
     const sale = op.sale;
@@ -88,19 +94,27 @@ const applyOp = transaction((op) => {
   return result;
 });
 
-/* أول جهاز يتصل بقاعدة فارغة يزرع بياناته المحلية؛ بعدها السيرفر هو الحقيقة. */
+/* عند اتصال أي جهاز: منتجاته المحلية غير الموجودة في السيرفر تُدمج
+   (مثل منتج أُضيف من نسخة GitHub Pages المحلية)، دون إحياء المحذوف،
+   ودون الكتابة فوق بيانات السيرفر المركزية. */
 const importInitial = transaction((payload) => {
-  if (q.countProducts.get().n > 0) return false;
+  let changed = false;
   const products = Array.isArray(payload && payload.products) ? payload.products : [];
   for (const raw of products) {
     const p = cleanProduct(raw);
-    if (p) q.upsertProduct.run({ id: p.id, qty: p.qty, data: JSON.stringify(p) });
+    if (p && !q.getProduct.get(p.id) && !q.isTombstone.get(p.id)) {
+      q.upsertProduct.run({ id: p.id, qty: p.qty, data: JSON.stringify(p) });
+      changed = true;
+    }
   }
   const sales = Array.isArray(payload && payload.sales) ? payload.sales : [];
-  for (const s of sales) {
-    if (s && typeof s.id === 'string') q.insertSale.run(s.id, JSON.stringify(s), s.at || new Date().toISOString());
+  for (const sale of sales) {
+    if (sale && typeof sale.id === 'string') {
+      const r = q.insertSale.run(sale.id, JSON.stringify(sale), sale.at || new Date().toISOString());
+      if (r.changes) changed = true;
+    }
   }
-  return true;
+  return changed;
 });
 
 const app = express();

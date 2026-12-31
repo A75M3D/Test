@@ -119,6 +119,7 @@ const seed=[
 let products=load(), deferredInstall=null, pendingImage='';
 function load(){try{const v=JSON.parse(localStorage.getItem(KEY));return Array.isArray(v)?v:structuredClone(seed)}catch{return structuredClone(seed)}}
 function save(){localStorage.setItem(KEY,JSON.stringify(products))}
+function uuid(){try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}try{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`}catch(e){}return 'id-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u064b-\u065f\u0670]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').trim()}
 function money(n){return Number(n||0).toLocaleString('ar-SD',{maximumFractionDigits:2})}
@@ -179,7 +180,7 @@ document.getElementById('fImage').addEventListener('change',e=>{
  img.onload=()=>{const c=document.createElement('canvas'),scale=Math.min(1,640/img.width);c.width=img.width*scale;c.height=img.height*scale;c.getContext('2d').drawImage(img,0,0,c.width,c.height);pendingImage=c.toDataURL('image/jpeg',.78);URL.revokeObjectURL(url)};img.src=url;
 });
 document.getElementById('productForm').addEventListener('submit',e=>{
- e.preventDefault();const id=document.getElementById('fId').value||crypto.randomUUID();
+ e.preventDefault();const id=document.getElementById('fId').value||uuid();
  const p={id,name:fName.value.trim(),category:fCategory.value.trim(),shelf:fShelf.value.trim(),price:+fPrice.value,qty:+fQty.value,unit:fUnit.value.trim()||'قطعة',low:+fLow.value||0,barcode:fBarcode.value.trim(),expiry:fExpiry.value,icon:fIcon.value,image:pendingImage};
  if(!p.name||p.price<0||p.qty<0)return toast('تحقق من الاسم والسعر والكمية');
  if(p.barcode&&products.some(x=>x.barcode===p.barcode&&x.id!==id))return toast('الباركود مستخدم لمنتج آخر');
@@ -196,7 +197,7 @@ document.getElementById('sellForm').addEventListener('submit',e=>{
  const p=products.find(x=>x.id===sId.value),q=+sQty.value;
  if(!p||q<=0||q>Number(p.qty)){btn.disabled=false;return toast('كمية البيع أكبر من المتوفر')}
  p.qty=+(Number(p.qty)-q).toFixed(3);save();
- const sales=JSON.parse(localStorage.getItem(SALES)||'[]');const sale={id:crypto.randomUUID(),product:p.name,qty:q,total:p.price*q,at:new Date().toISOString()};sales.unshift(sale);localStorage.setItem(SALES,JSON.stringify(sales.slice(0,500)));window.__syncOp?.('sale.create',{sale,productId:p.id,qty:q});
+ const sales=JSON.parse(localStorage.getItem(SALES)||'[]');const sale={id:uuid(),product:p.name,qty:q,total:p.price*q,at:new Date().toISOString()};sales.unshift(sale);localStorage.setItem(SALES,JSON.stringify(sales.slice(0,500)));window.__syncOp?.('sale.create',{sale,productId:p.id,qty:q});
  document.getElementById('sellDialog').close();btn.disabled=false;render();toast(`تم البيع — المتبقي ${money(p.qty)} ${p.unit}`);
 });
 ['search','catFilter','shelfFilter','stateFilter'].forEach(id=>document.getElementById(id).addEventListener('input',render));
