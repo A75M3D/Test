@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "عيادة وصيدلية أوفلاين",
+    "slug": "offline-clinic-pharmacy-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.branzar.offlineclinic",
+      "permissions": ["ACCESS_WIFI_STATE", "ACCESS_NETWORK_STATE", "INTERNET", "FOREGROUND_SERVICE"]
+    },
+    "plugins": ["expo-sqlite"]
+  }
+}
