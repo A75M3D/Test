@@ -119,8 +119,9 @@ const importInitial = transaction((payload) => {
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
-app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server' }));
+app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
+app.use(express.static(path.join(__dirname, 'public'),{etag:false,lastModified:false}));
+app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server', version: 4, products: q.countProducts.get().n }));
 app.get('/api/state', (req, res) => res.json(state()));
 app.post('/api/op', (req, res) => {
   const r = applyOp(req.body);
@@ -131,7 +132,7 @@ app.post('/api/op', (req, res) => {
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true } });
 
-io.on('connection', (socket) => {
+io.on('connection', (socket) => { console.log('جهاز متصل:', socket.handshake.address);
   socket.on('hello', (payload) => {
     if (importInitial(payload)) io.emit('state', state());
     else socket.emit('state', state());

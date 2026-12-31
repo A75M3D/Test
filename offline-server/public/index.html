@@ -54,7 +54,7 @@ footer{padding:24px 0 38px;color:var(--muted);text-align:center}
 <header><div class="wrap">
  <div class="hero">
   <div class="brand"><div class="mark">م</div><div><div class="eyebrow">وجهتك الأولى للتسوق اليومي</div><h1>مول المدينة</h1><p class="sub">رفوف منظمة، منتجات واضحة، وبيع سريع يعمل دون إنترنت.</p></div></div>
-  <div class="hero-actions"><button class="btn btn-gold" id="installBtn" hidden>تثبيت التطبيق</button><button class="btn btn-ghost" id="addTop">+ إضافة منتج</button><div class="status" id="netStatus">الحفظ محلي على هذا الجهاز</div></div>
+  <div class="hero-actions"><button class="btn btn-gold" id="installBtn" hidden>تثبيت التطبيق</button><button class="btn btn-ghost" id="addTop">+ إضافة منتج</button><div class="status" id="netStatus">جاري الاتصال بالسيرفر المحلي…</div></div>
  </div>
  <section class="stats" aria-label="ملخص المخزون">
   <div class="stat"><b id="stProducts">0</b><span>منتج على الرفوف</span></div>
@@ -117,7 +117,7 @@ const seed=[
 {id:'p8',name:'صابون غسيل مركز',category:'المنظفات',shelf:'رف 6 — المنزل',price:3900,qty:31,unit:'عبوة',low:8,barcode:'629100100008',expiry:'',icon:'🧼',image:''}
 ];
 let products=load(), deferredInstall=null, pendingImage='';
-function load(){try{const v=JSON.parse(localStorage.getItem(KEY));return Array.isArray(v)?v:structuredClone(seed)}catch{return structuredClone(seed)}}
+function load(){try{const v=JSON.parse(localStorage.getItem(KEY));return Array.isArray(v)?v:JSON.parse(JSON.stringify(seed))}catch{return JSON.parse(JSON.stringify(seed))}}
 function save(){localStorage.setItem(KEY,JSON.stringify(products))}
 function uuid(){try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}try{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`}catch(e){}return 'id-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -179,14 +179,18 @@ document.getElementById('fImage').addEventListener('change',e=>{
  const file=e.target.files[0];if(!file)return;const img=new Image(),url=URL.createObjectURL(file);
  img.onload=()=>{const c=document.createElement('canvas'),scale=Math.min(1,640/img.width);c.width=img.width*scale;c.height=img.height*scale;c.getContext('2d').drawImage(img,0,0,c.width,c.height);pendingImage=c.toDataURL('image/jpeg',.78);URL.revokeObjectURL(url)};img.src=url;
 });
-document.getElementById('productForm').addEventListener('submit',e=>{
+document.getElementById('productForm').addEventListener('submit',async e=>{
  e.preventDefault();const id=document.getElementById('fId').value||uuid();
  const p={id,name:fName.value.trim(),category:fCategory.value.trim(),shelf:fShelf.value.trim(),price:+fPrice.value,qty:+fQty.value,unit:fUnit.value.trim()||'قطعة',low:+fLow.value||0,barcode:fBarcode.value.trim(),expiry:fExpiry.value,icon:fIcon.value,image:pendingImage};
- if(!p.name||p.price<0||p.qty<0)return toast('تحقق من الاسم والسعر والكمية');
+ if(!p.name||!Number.isFinite(p.price)||p.price<0||!Number.isFinite(p.qty)||p.qty<0)return toast('⚠️ تحقق من الاسم والسعر والكمية — لم يُحفظ المنتج');
  if(p.barcode&&products.some(x=>x.barcode===p.barcode&&x.id!==id))return toast('الباركود مستخدم لمنتج آخر');
  const i=products.findIndex(x=>x.id===id);i>=0?products[i]=p:products.unshift(p);
- try{save()}catch{return toast('مساحة الحفظ المحلي ممتلئة؛ جرّب صورة أصغر')}window.__syncOp?.('product.upsert',{product:p});
- document.getElementById('productDialog').close();render();toast(i>=0?'تم تحديث المنتج':'تمت إضافة المنتج إلى الرف');
+ try{save()}catch{return toast('⚠️ مساحة الحفظ المحلي ممتلئة؛ جرّب صورة أصغر — لم يُحفظ')}
+ document.getElementById('productDialog').close();render();
+ if(window.__syncOp){const r=await window.__syncOp('product.upsert',{product:p});
+   if(r&&r.ok)toast('✅ وصل المنتج للسيرفر — يظهر الآن في كل الهواتف');
+   else toast('⚠️ لم يصل المنتج للسيرفر بعد: '+((r&&r.error)||'غير متصل')+' — محفوظ في هذا الهاتف وسيُرسل تلقائيًا عند الاتصال');
+ }else toast('⚠️ وضع محلي فقط — المنتج في هذا الهاتف فقط، افتح عنوان السيرفر المحلي للمزامنة');
 });
 function removeProduct(id){const p=products.find(x=>x.id===id);if(!p||!confirm(`حذف «${p.name}» من الرف؟`))return;products=products.filter(x=>x.id!==id);save();window.__syncOp?.('product.delete',{productId:id});render();toast('تم حذف المنتج')}
 function openSell(id){const p=products.find(x=>x.id===id);if(!p)return;sId.value=id;sQty.value=1;sQty.max=p.qty;sellName.textContent=`${p.name} — المتوفر ${money(p.qty)} ${p.unit} بسعر ${money(p.price)} جنيه`;updateTotal();document.getElementById('sellDialog').showModal()}
@@ -205,7 +209,7 @@ document.getElementById('resetBtn').onclick=resetFilters;
 document.getElementById('addBtn').onclick=()=>openForm();document.getElementById('addTop').onclick=()=>openForm();
 document.getElementById('cancelForm').onclick=()=>document.getElementById('productDialog').close();
 document.getElementById('cancelSell').onclick=()=>document.getElementById('sellDialog').close();
-function net(){document.getElementById('netStatus').textContent=navigator.onLine?'متصل — والحفظ محلي على هذا الجهاز':'دون إنترنت — العمل والحفظ مستمران محليًا'}
+function net(){/* حالة الاتصال بالسيرفر يديرها sync.js فقط — لا تُكتب فوقها هنا */}
 addEventListener('online',net);addEventListener('offline',net);net();
 const installBtn=document.getElementById('installBtn');
 const isStandalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
@@ -222,10 +226,10 @@ installBtn.onclick=async()=>{
  deferredInstall=null;
  if(choice.outcome!=='accepted'&&!isStandalone())installBtn.hidden=false;
 };
-if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js'));
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js?v=4').catch(()=>{}));
 save();render();
 </script>
 <script src="/socket.io/socket.io.js"></script>
-<script src="sync.js"></script>
+<script src="sync.js?v=4"></script>
 </body>
 </html>

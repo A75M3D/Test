@@ -6,10 +6,19 @@
   var QUEUE = 'city-mall-op-queue-v1';
   var SOUND_KEY = 'city-mall-sound-v1';
   var statusEl = document.getElementById('netStatus');
-  function setStatus(t) { if (statusEl) statusEl.textContent = t; }
-  if (typeof io === 'undefined') { setStatus('وضع محلي فقط — افتح عنوان السيرفر المحلي للمزامنة'); return; }
+  var pill = document.createElement('div');
+  pill.style.cssText='position:fixed;bottom:14px;inset-inline-end:14px;z-index:9998;padding:9px 14px;border-radius:999px;font-weight:800;font-size:13px;color:#fff;background:#b45309;box-shadow:0 10px 26px rgba(0,0,0,.3)';
+  pill.textContent='⏳ جاري الاتصال بالسيرفر…';
+  document.body.appendChild(pill);
+  function setStatus(t, ok) {
+    if (statusEl) statusEl.textContent = t;
+    pill.textContent = t;
+    pill.style.background = ok === true ? '#177245' : ok === false ? '#b42318' : '#b45309';
+    window.__syncConnected = ok === true;
+  }
+  if (typeof io === 'undefined') { setStatus('🔴 محلي فقط — افتح عنوان السيرفر المحلي (…:3000) للمزامنة', false); return; }
 
-  var socket = io({ transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 3000 });
+  var socket = io({ transports: ['polling', 'websocket'], reconnectionDelay: 500, reconnectionDelayMax: 3000 });
 
   function loadQueue() { try { return JSON.parse(localStorage.getItem(QUEUE)) || []; } catch (e) { return []; } }
   function saveQueue(q) { try { localStorage.setItem(QUEUE, JSON.stringify(q)); } catch (e) {} }
@@ -104,15 +113,48 @@
     if (Array.isArray(s.sales)) prevSales = s.sales;
   }
 
+  function sendOp(op) {
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish(r) { if (!done) { done = true; resolve(r); } }
+      if (socket.connected) {
+        socket.timeout(2500).emit('op', op, function (err, r) {
+          if (!err && r) return finish(r);
+          httpOp(op).then(finish);
+        });
+      } else httpOp(op).then(finish);
+    });
+  }
+  function xhrJson(method, url, body) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      x.open(method, url, true);
+      x.timeout = 4000;
+      if (body) x.setRequestHeader('Content-Type', 'application/json');
+      x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(e); } };
+      x.onerror = x.ontimeout = function () { reject(new Error('network')); };
+      x.send(body ? JSON.stringify(body) : null);
+    });
+  }
+  function httpOp(op) {
+    return xhrJson('POST', '/api/op', op)
+      .then(function (r) { if (r && r.state) applyState(r.state); return r; })
+      .catch(function () { return { ok: false, queued: true, error: 'السيرفر غير قابل للوصول — تأكد من نفس نقطة الاتصال والعنوان الصحيح' }; });
+  }
+  var flushing = false;
   function flush() {
-    if (!socket.connected) return;
+    if (flushing) return;
     var q = loadQueue();
     if (!q.length) return;
+    flushing = true;
     var op = q[0];
-    socket.emit('op', op, function (r) {
-      saveQueue(loadQueue().filter(function (x) { return x.opId !== op.opId; }));
-      if (r && !r.ok && typeof toast === 'function') toast('رفض السيرفر العملية: ' + (r.error || ''));
-      flush();
+    sendOp(op).then(function (r) {
+      flushing = false;
+      if (r && (r.ok || !r.queued)) {
+        saveQueue(loadQueue().filter(function (x) { return x.opId !== op.opId; }));
+        if (r && !r.ok && typeof toast === 'function') toast('⚠️ رفض السيرفر العملية: ' + (r.error || ''));
+        flush();
+      }
     });
   }
 
@@ -122,28 +164,42 @@
     if (payload && payload.productId) ownRecent[payload.productId] = Date.now();
     if (payload && payload.sale) ownRecent['sale:' + payload.sale.id] = Date.now();
     var q = loadQueue(); q.push(op); saveQueue(q);
-    flush();
+    return sendOp(op).then(function (r) {
+      if (r && (r.ok || !r.queued)) saveQueue(loadQueue().filter(function (x) { return x.opId !== op.opId; }));
+      else setStatus('🟠 غير متصل بالسيرفر — العملية محفوظة وستُرسل عند الاتصال', false);
+      return r;
+    });
   };
 
   socket.on('connect', function () {
-    setStatus('متصل بالسيرفر المحلي — المزامنة فورية بين الأجهزة ⚡');
+    setStatus('🟢 متصل بالسيرفر — المزامنة فورية ⚡', true);
     var sales = [];
     try { sales = JSON.parse(localStorage.getItem(SALES)) || []; } catch (e) {}
-    socket.emit('hello', { products: products, sales: sales });
+    socket.emit('hello', { products: (typeof products!=='undefined'?products:[]), sales: sales });
     flush();
   });
-  socket.on('connect_error', function () { setStatus('ما قادر أصل السيرفر المحلي — تأكد من نفس الواي فاي/نقطة الاتصال'); });
+  socket.on('connect_error', function () { setStatus('🔴 ما قادر أصل السيرفر — تأكد من نفس نقطة الاتصال والعنوان', false); });
   socket.on('disconnect', function () {
-    setStatus('انقطع الاتصال بالسيرفر — العمل مستمر محليًا وسيُزامن عند الرجوع');
+    setStatus('🟠 انقطع الاتصال بالسيرفر — سيُزامن عند الرجوع', false);
   });
-  socket.on('state', function (s) {
+  function applyState(s) {
     if (!s || !Array.isArray(s.products)) return;
+    var hadNew = prevProducts && s.products.some(function (p) { return !prevProducts[p.id] && !(ownRecent[p.id] && Date.now() - ownRecent[p.id] < 4000); });
     diffNotify(s);
-    products = s.products;
+    window.products = s.products; try{products=s.products}catch(e){}
     try {
       localStorage.setItem(KEY, JSON.stringify(products));
       if (Array.isArray(s.sales)) localStorage.setItem(SALES, JSON.stringify(s.sales));
     } catch (e) {}
-    if (typeof render === 'function') render();
-  });
+    if (hadNew && typeof resetFilters === 'function') resetFilters();
+    else if (typeof render === 'function') render();
+  }
+  socket.on('state', applyState);
+  /* بديل HTTP: لو Socket محجوب في هاتف ما، الحالة تصل بالاستطلاع كل 3 ثوانٍ */
+  setInterval(function () {
+    if (socket.connected) return;
+    xhrJson('GET', '/api/state').then(function (s) {
+      setStatus('🟢 متصل بالسيرفر (HTTP) — المزامنة تعمل', true); applyState(s); flush();
+    }).catch(function () {});
+  }, 3000);
 })();
