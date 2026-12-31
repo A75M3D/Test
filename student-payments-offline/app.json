@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "مدفوعات الطالب",
+    "slug": "student-payments-offline",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.branzar.studentpayments",
+      "permissions": ["ACCESS_WIFI_STATE", "ACCESS_NETWORK_STATE", "INTERNET", "FOREGROUND_SERVICE"]
+    },
+    "plugins": ["expo-sqlite"]
+  }
+}
