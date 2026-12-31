@@ -54,7 +54,7 @@ footer{padding:24px 0 38px;color:var(--muted);text-align:center}
 <header><div class="wrap">
  <div class="hero">
   <div class="brand"><div class="mark">م</div><div><div class="eyebrow">وجهتك الأولى للتسوق اليومي</div><h1>مول المدينة</h1><p class="sub">رفوف منظمة، منتجات واضحة، وبيع سريع يعمل دون إنترنت.</p></div></div>
-  <div class="hero-actions"><button class="btn btn-gold" id="installBtn">تثبيت التطبيق</button><button class="btn btn-ghost" id="addTop">+ إضافة منتج</button><div class="status" id="netStatus">الحفظ محلي على هذا الجهاز</div></div>
+  <div class="hero-actions"><button class="btn btn-gold" id="installBtn" hidden>تثبيت التطبيق</button><button class="btn btn-ghost" id="addTop">+ إضافة منتج</button><div class="status" id="netStatus">الحفظ محلي على هذا الجهاز</div></div>
  </div>
  <section class="stats" aria-label="ملخص المخزون">
   <div class="stat"><b id="stProducts">0</b><span>منتج على الرفوف</span></div>
@@ -206,10 +206,20 @@ document.getElementById('cancelForm').onclick=()=>document.getElementById('produ
 document.getElementById('cancelSell').onclick=()=>document.getElementById('sellDialog').close();
 function net(){document.getElementById('netStatus').textContent=navigator.onLine?'متصل — والحفظ محلي على هذا الجهاز':'دون إنترنت — العمل والحفظ مستمران محليًا'}
 addEventListener('online',net);addEventListener('offline',net);net();
-addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e});
-document.getElementById('installBtn').onclick=async()=>{
- if(deferredInstall){deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null}
- else toast('من قائمة المتصفح اختر: تثبيت التطبيق أو إضافة إلى الشاشة الرئيسية');
+const installBtn=document.getElementById('installBtn');
+const isStandalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function hideInstall(){installBtn.hidden=true;deferredInstall=null}
+if(isStandalone())hideInstall();
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();if(isStandalone())return hideInstall();deferredInstall=e;installBtn.hidden=false});
+addEventListener('appinstalled',hideInstall);
+matchMedia('(display-mode: standalone)').addEventListener?.('change',e=>{if(e.matches)hideInstall()});
+installBtn.onclick=async()=>{
+ if(!deferredInstall)return hideInstall();
+ installBtn.hidden=true;
+ deferredInstall.prompt();
+ const choice=await deferredInstall.userChoice;
+ deferredInstall=null;
+ if(choice.outcome!=='accepted'&&!isStandalone())installBtn.hidden=false;
 };
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js'));
 save();render();
