@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>مدفوعات الطالب — نظام أوفلاين</title>
 <meta name="description" content="نظام مدفوعات الطالب: طلاب ورسوم ودفعات وإيصالات وتقارير، يعمل محليًا دون إنترنت.">
+<meta name="theme-color" content="#082f55">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="مدفوعات الطالب">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
 <style>
 :root{--navy:#082f55;--orange:#ff7a00;--bg:#f4f7fb;--card:#fff;--text:#12263a;--muted:#64748b;--line:#dbe5ef;--green:#15803d;--red:#dc2626}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--text)}
@@ -23,7 +31,13 @@ table{width:100%;border-collapse:collapse}th,td{padding:11px 8px;border-bottom:1
 </head>
 <body>
 <header><div class="wrap"><div class="brand"><div class="logo">ط</div><div><h1>مدفوعات الطالب</h1><p>طلاب • رسوم • دفعات • إيصالات • تقارير</p></div></div>
-<span class="badge">يعمل محليًا دون إنترنت — البيانات محفوظة في هذا الجهاز</span></div></header>
+<span class="badge">يعمل محليًا دون إنترنت — البيانات محفوظة في هذا الجهاز</span>
+<div id="installBox" style="margin-top:16px;background:#ffffff1a;border:1px solid #ffffff55;border-radius:16px;padding:14px">
+<b>ثبّت التطبيق على هاتفك</b>
+<p style="margin:6px 0 10px">بعد التثبيت يفتح من الشاشة الرئيسية ويشتغل دون إنترنت.</p>
+<button id="installBtn" type="button">تثبيت التطبيق</button>
+<p id="installHint" style="margin:10px 0 0;color:#dbeafe">لو ما ظهرت نافذة التثبيت: افتح قائمة المتصفح ⋮ واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</p>
+</div></div></header>
 <main class="wrap">
 <section id="setup" class="card">
 <h2>الإعداد الأول</h2>
@@ -110,6 +124,18 @@ $('search').oninput=render;
 $('logoutBtn').onclick=()=>{db.user=null;save();render()};
 $('exportBtn').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.download='student-payments-backup.json';a.click();URL.revokeObjectURL(a.href)};
 render();
+// PWA: install prompt + offline service worker
+let deferredInstall=null;
+const installBtn=$('installBtn'),installHint=$('installHint'),installBox=$('installBox');
+if(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone){installBox.classList.add('hidden')}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;installHint.textContent='جاهز للتثبيت: اضغط زر «تثبيت التطبيق».'});
+installBtn.onclick=async()=>{
+ if(deferredInstall){deferredInstall.prompt();const choice=await deferredInstall.userChoice;deferredInstall=null;
+  installHint.textContent=choice.outcome==='accepted'?'تم قبول التثبيت، حتلقى التطبيق في الشاشة الرئيسية.':'اتلغى التثبيت، تقدر تثبته لاحقًا من قائمة المتصفح ⋮ ← تثبيت التطبيق.';}
+ else{installHint.textContent='من قائمة المتصفح ⋮ اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»، وفي آيفون: زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».';alert(installHint.textContent)}
+};
+window.addEventListener('appinstalled',()=>{installBox.classList.add('hidden')});
+if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}
 </script>
 </body>
 </html>
