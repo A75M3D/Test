@@ -121,8 +121,9 @@ const app = express();
 app.use(express.json({ limit: '8mb' }));
 app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
 app.use(express.static(path.join(__dirname, 'public'),{etag:false,lastModified:false}));
-app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server', version: 4, products: q.countProducts.get().n }));
+app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server', version: 5, products: q.countProducts.get().n }));
 app.get('/api/state', (req, res) => res.json(state()));
+app.get('/api/info', (req, res) => res.json(serverInfo()));
 app.post('/api/op', (req, res) => {
   const r = applyOp(req.body);
   if (r.ok && !r.duplicate) io.emit('state', state());
@@ -145,25 +146,80 @@ io.on('connection', (socket) => { console.log('جهاز متصل:', socket.hands
   });
 });
 
+/* تصنيف واجهات الشبكة: عنوان نقطة الاتصال هو عنوان البوابة الذي تأخذه
+   الهواتف المتصلة (غالبًا ينتهي بـ .1 على واجهة ap/swlan/wlan1)، أما
+   عناوين بيانات الهاتف (rmnet/ccmni) فهي عناوين شبكة المشغّل ولا تصلها
+   الهواتف الأخرى أبدًا — وهي سبب الشريط الأحمر عند فتحها. */
+function classifyInterface(name, address) {
+  const n = String(name || '').toLowerCase();
+  const gatewayLike = /\.1$/.test(address);
+  if (/^(ap\d*|swlan\d*|softap\d*|wlan1|wlan2)$/.test(n))
+    return { kind: 'hotspot', label: 'نقطة اتصال (الهاتف التاني يفتح دا) ✅', score: 100 };
+  if (/rmnet|ccmni|pdp|wwan|epdg|ims|cellular|v4-rmnet/.test(n))
+    return { kind: 'cellular', label: 'بيانات الهاتف — لا تستخدمه ❌', score: 0 };
+  if (/^tun\d*$|vpn/.test(n))
+    return { kind: 'vpn', label: 'VPN — لا تستخدمه ❌', score: 1 };
+  if (/^wlan0$/.test(n) && gatewayLike)
+    return { kind: 'hotspot', label: 'نقطة اتصال غالبًا (بوابة .1) ✅', score: 90 };
+  if (/^wlan\d*$/.test(n))
+    return { kind: 'wifi', label: 'واي فاي (نفس الشبكة)', score: 70 };
+  if (/rndis|usb/.test(n))
+    return { kind: 'usb', label: 'مشاركة USB', score: 60 };
+  if (/^eth\d*$|en\d/.test(n))
+    return { kind: 'ethernet', label: 'شبكة سلكية', score: 65 };
+  if (gatewayLike)
+    return { kind: 'gateway', label: 'بوابة محتملة (.1)', score: 50 };
+  return { kind: 'unknown', label: 'واجهة غير معروفة', score: 20 };
+}
+
 function lanAddresses() {
   const out = [];
-  for (const ifaces of Object.values(os.networkInterfaces())) {
+  for (const [name, ifaces] of Object.entries(os.networkInterfaces())) {
     for (const i of ifaces || []) {
-      if (i.family === 'IPv4' && !i.internal) out.push(i.address);
+      if (i.family !== 'IPv4' || i.internal) continue;
+      const c = classifyInterface(name, i.address);
+      out.push({ name, address: i.address, netmask: i.netmask, cidr: i.cidr || null,
+                 kind: c.kind, label: c.label, score: c.score,
+                 url: `http://${i.address}:${PORT}` });
     }
   }
-  return out;
+  return out.sort((a, b) => b.score - a.score);
+}
+
+function serverInfo() {
+  const addresses = lanAddresses();
+  const recommended = addresses.find(a => a.kind === 'hotspot' || a.kind === 'wifi' || a.kind === 'gateway') || null;
+  return { ok: true, app: 'city-mall-offline-server', version: 5, port: PORT,
+           listening: '0.0.0.0', addresses,
+           recommendedUrl: recommended ? recommended.url : null,
+           hotspotFound: addresses.some(a => a.kind === 'hotspot') };
+}
+
+function printAddresses() {
+  const info = serverInfo();
+  console.log(`على هذا الجهاز: http://localhost:${PORT}`);
+  for (const a of info.addresses)
+    console.log(`[${a.name}] ${a.label}: ${a.url}`);
+  if (!info.hotspotFound)
+    console.log('⚠️ ما لقيت واجهة نقطة اتصال! شغّل نقطة الاتصال في هذا الهاتف أولًا، وحأطبع عنوانها هنا أول ما تظهر. عناوين بيانات الهاتف ما بتشتغل للهاتف التاني.');
+  else
+    console.log(`👉 الهاتف التاني يتصل بنقطة اتصال هذا الهاتف ويفتح: ${info.recommendedUrl}`);
+  return info;
 }
 
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
-    console.log('مول المدينة — السيرفر الأوفلاين شغال ✅');
-    console.log(`على هذا الجهاز: http://localhost:${PORT}`);
-    for (const ip of lanAddresses()) {
-      console.log(`من باقي الهواتف (نفس الواي فاي): http://${ip}:${PORT}`);
-    }
+    console.log('مول المدينة — السيرفر الأوفلاين شغال ✅ (يستمع على كل الواجهات 0.0.0.0)');
+    let seen = new Set(printAddresses().addresses.map(a => a.name + '=' + a.address));
+    /* لو نقطة الاتصال اشتغلت بعد السيرفر، عنوانها يظهر هنا فورًا */
+    setInterval(() => {
+      const now = lanAddresses();
+      const fresh = now.filter(a => !seen.has(a.name + '=' + a.address));
+      if (fresh.length) { console.log('🔄 واجهة شبكة جديدة ظهرت:'); printAddresses(); }
+      seen = new Set(now.map(a => a.name + '=' + a.address));
+    }, 4000);
     console.log('خلي هذا الجهاز موصولًا بالشاحن ومستثنى من توفير البطارية.');
   });
 }
 
-module.exports = { app, server, io, applyOp, state, db };
+module.exports = { app, server, io, applyOp, state, db, classifyInterface, lanAddresses, serverInfo };

@@ -178,7 +178,9 @@
     socket.emit('hello', { products: (typeof products!=='undefined'?products:[]), sales: sales });
     flush();
   });
-  socket.on('connect_error', function () { setStatus('🔴 ما قادر أصل السيرفر — تأكد من نفس نقطة الاتصال والعنوان', false); });
+  socket.on('connect_error', function () {
+    setStatus('🔴 ما قادر أصل السيرفر على ' + location.host + ' — اتصل بنقطة اتصال الهاتف الرئيسي وافتح عنوان بوابته (ينتهي غالبًا بـ .1:3000) لا عنوان بيانات الهاتف', false);
+  });
   socket.on('disconnect', function () {
     setStatus('🟠 انقطع الاتصال بالسيرفر — سيُزامن عند الرجوع', false);
   });
@@ -195,6 +197,46 @@
     else if (typeof render === 'function') render();
   }
   socket.on('state', applyState);
+
+  /* ---------- بطاقة ربط الهاتف التاني (تظهر في جهاز السيرفر نفسه) ---------- */
+  var isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  if (isLocal) {
+    var card = document.createElement('div');
+    card.style.cssText = 'position:fixed;inset-inline-start:14px;bottom:14px;z-index:9997;background:linear-gradient(135deg,#06281f,#0a3d2e);color:#fff;border:1px solid rgba(212,175,55,.55);border-radius:18px;padding:14px 16px;box-shadow:0 18px 44px rgba(0,0,0,.38);max-width:min(92vw,340px);font-size:14px;line-height:1.6';
+    document.body.appendChild(card);
+    function renderCard(info) {
+      var html = '<div style="font-weight:800;color:#f3d27a">📱 ربط الهاتف التاني</div>';
+      if (info && info.recommendedUrl) {
+        html += '<div>اتصل بنقطة اتصال هذا الهاتف وافتح:</div>' +
+          '<div dir="ltr" style="font-weight:800;font-size:16px;word-break:break-all">' + info.recommendedUrl + '</div>';
+        card.innerHTML = html;
+        if (typeof qrcode === 'function') {
+          try {
+            var qr = qrcode(0, 'M'); qr.addData(info.recommendedUrl); qr.make();
+            var holder = document.createElement('div');
+            holder.style.cssText = 'background:#fff;border-radius:12px;padding:8px;width:150px;margin-top:8px';
+            holder.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+            card.appendChild(holder);
+            var hint = document.createElement('div'); hint.textContent = 'أو امسح QR بكاميرا الهاتف التاني';
+            card.appendChild(hint);
+          } catch (e) {}
+        }
+      } else {
+        html += '<div>⚠️ نقطة الاتصال ما ظاهرة للسيرفر. شغّل نقطة اتصال هذا الهاتف، وحيظهر الرابط وQR هنا تلقائيًا. عناوين بيانات الهاتف (10.x) ما بتشتغل للهاتف التاني.</div>';
+        card.innerHTML = html;
+      }
+      var close = document.createElement('button');
+      close.textContent = '✕'; close.title = 'إخفاء';
+      close.style.cssText = 'position:absolute;top:6px;inset-inline-end:10px;background:none;border:0;color:#f3d27a;font-size:16px;cursor:pointer';
+      close.onclick = function () { card.remove(); };
+      card.style.position = 'fixed'; card.appendChild(close);
+    }
+    function refreshCard() {
+      xhrJson('GET', '/api/info').then(renderCard).catch(function () {});
+    }
+    refreshCard(); setInterval(refreshCard, 5000);
+  }
+
   /* بديل HTTP: لو Socket محجوب في هاتف ما، الحالة تصل بالاستطلاع كل 3 ثوانٍ */
   setInterval(function () {
     if (socket.connected) return;

@@ -8,7 +8,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 
 process.env.DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mall-')), 'test.db');
-const { server, db } = require('../server.js');
+const { server, db, classifyInterface } = require('../server.js');
 
 async function main() {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -58,6 +58,15 @@ async function main() {
   assert.strictEqual(r.body.ok, true);
   const st2 = await (await fetch(base + '/api/state')).json();
   assert.strictEqual(st2.products.length, 0);
+
+  // تصنيف الواجهات: بيانات الهاتف لا تُفتح من هاتف آخر، نقطة الاتصال هي الصحيحة
+  assert.strictEqual(classifyInterface('rmnet_data0', '10.77.253.199').kind, 'cellular');
+  assert.strictEqual(classifyInterface('ccmni0', '10.196.220.232').kind, 'cellular');
+  assert.strictEqual(classifyInterface('ap0', '192.168.43.1').kind, 'hotspot');
+  assert.strictEqual(classifyInterface('swlan0', '192.168.10.1').kind, 'hotspot');
+  const info = await (await fetch(base + '/api/info')).json();
+  assert.strictEqual(info.listening, '0.0.0.0');
+  assert(Array.isArray(info.addresses), '/api/info لا يعرض الواجهات');
 
   console.log('✅ كل الاختبارات نجحت: واجهة، Socket.IO، بيع، رفض تعارض آخر قطعة، منع تكرار، حذف');
   server.close(); db.close();

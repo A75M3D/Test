@@ -226,10 +226,11 @@ installBtn.onclick=async()=>{
  deferredInstall=null;
  if(choice.outcome!=='accepted'&&!isStandalone())installBtn.hidden=false;
 };
-if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js?v=4').catch(()=>{}));
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js?v=5').catch(()=>{}));
 save();render();
 </script>
 <script src="/socket.io/socket.io.js"></script>
-<script src="sync.js?v=4"></script>
+<script src="qr.js?v=5"></script>
+<script src="sync.js?v=5"></script>
 </body>
 </html>
