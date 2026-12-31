@@ -1,520 +1,115 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
-    <title>PWA → APK | حول أي موقع لتطبيق أندرويد بضغطة</title>
-    <!-- Tailwind + Font Awesome -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-    <style>
-        body {
-            background: radial-gradient(circle at 10% 20%, #0f172a 0%, #020617 100%);
-            font-family: 'Segoe UI', 'Cairo', system-ui, sans-serif;
-        }
-        .glass-card {
-            background: rgba(15, 23, 42, 0.7);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(56, 189, 248, 0.15);
-            box-shadow: 0 25px 40px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(56, 189, 248, 0.05) inset;
-        }
-        .glow-text {
-            text-shadow: 0 0 20px rgba(56, 189, 248, 0.5);
-        }
-        .input-glow:focus {
-            box-shadow: 0 0 25px rgba(14, 165, 233, 0.4);
-            border-color: #38bdf8;
-        }
-        .pulse-animation {
-            animation: softPulse 2.2s infinite;
-        }
-        @keyframes softPulse {
-            0% { opacity: 0.9; box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.3); }
-            70% { opacity: 1; box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); }
-            100% { opacity: 0.9; box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
-        }
-        .loading-bar {
-            height: 6px;
-            background: linear-gradient(90deg, #0284c7, #38bdf8, #7dd3fc);
-            border-radius: 20px;
-            transition: width 0.3s ease;
-        }
-        .feature-icon {
-            background: rgba(14, 165, 233, 0.12);
-            border-radius: 16px;
-            padding: 12px;
-            border: 1px solid rgba(14, 165, 233, 0.2);
-        }
-        /* إخفاء iframe العامل في الخلفية */
-        #hidden-worker {
-            position: absolute;
-            width: 0;
-            height: 0;
-            border: 0;
-            opacity: 0;
-            pointer-events: none;
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مدفوعات الطالب — نظام أوفلاين</title>
+<meta name="description" content="نظام مدفوعات الطالب: طلاب ورسوم ودفعات وإيصالات وتقارير، يعمل محليًا دون إنترنت.">
+<style>
+:root{--navy:#082f55;--orange:#ff7a00;--bg:#f4f7fb;--card:#fff;--text:#12263a;--muted:#64748b;--line:#dbe5ef;--green:#15803d;--red:#dc2626}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{background:linear-gradient(135deg,var(--navy),#0b4a7d);color:#fff;padding:28px 18px 22px}
+.wrap{max-width:1100px;margin:auto}.brand{display:flex;gap:14px;align-items:center}.logo{width:54px;height:54px;border-radius:16px;background:var(--orange);display:grid;place-items:center;font-size:28px;font-weight:800}
+h1{margin:0;font-size:clamp(26px,5vw,42px)}header p{margin:6px 0 0;color:#dbeafe}.badge{display:inline-block;margin-top:14px;background:#ffffff22;border:1px solid #ffffff44;padding:6px 12px;border-radius:999px}
+main{padding:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 8px 24px #082f5512}
+.stat b{display:block;font-size:30px;color:var(--navy)}.stat span{color:var(--muted)}
+h2{margin:0 0 14px;color:var(--navy)}label{display:block;font-weight:700;margin:10px 0 6px}input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;font:inherit;background:#fff}
+button{border:0;border-radius:12px;padding:12px 16px;font:inherit;font-weight:800;cursor:pointer;background:var(--orange);color:#fff}button.secondary{background:var(--navy)}button.ghost{background:#eaf1f8;color:var(--navy)}button.danger{background:var(--red)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row>*{flex:1}.row button{flex:0 0 auto}.hidden{display:none!important}
+table{width:100%;border-collapse:collapse}th,td{padding:11px 8px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-size:14px}.money{font-weight:800;color:var(--navy)}.due{color:var(--red);font-weight:800}.paid{color:var(--green);font-weight:800}
+.notice{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:14px;padding:12px 14px;margin:14px 0}.muted{color:var(--muted)}footer{text-align:center;color:var(--muted);padding:24px}
+@media(max-width:640px){th:nth-child(3),td:nth-child(3){display:none}.row{display:block}.row button{width:100%;margin-top:10px}}
+</style>
 </head>
-<body class="text-slate-200 antialiased min-h-screen flex items-center justify-center p-4 md:p-6">
+<body>
+<header><div class="wrap"><div class="brand"><div class="logo">ط</div><div><h1>مدفوعات الطالب</h1><p>طلاب • رسوم • دفعات • إيصالات • تقارير</p></div></div>
+<span class="badge">يعمل محليًا دون إنترنت — البيانات محفوظة في هذا الجهاز</span></div></header>
+<main class="wrap">
+<section id="setup" class="card">
+<h2>الإعداد الأول</h2>
+<p class="muted">ما في اسم مستخدم وكلمة مرور. اختر اسمك ودورك وابدأ مباشرة.</p>
+<div class="row">
+<div><label for="userName">الاسم</label><input id="userName" placeholder="مثال: أحمد"></div>
+<div><label for="role">الدور</label><select id="role"><option value="manager">مدير — كل الصلاحيات</option><option value="accountant">محاسب — طالب ودفعة</option></select></div>
+<button id="startBtn">بدء النظام</button>
+</div>
+</section>
 
-    <!-- حاوية رئيسية زجاجية -->
-    <div class="w-full max-w-4xl mx-auto glass-card rounded-3xl p-6 md:p-8 lg:p-10 border-sky-500/20 shadow-2xl">
-        
-        <!-- شعار و AI tag -->
-        <div class="flex items-center justify-between mb-6 flex-wrap gap-3">
-            <div class="flex items-center gap-3">
-                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-500/30">
-                    <i class="fas fa-robot text-2xl text-white"></i>
-                </div>
-                <div>
-                    <h1 class="text-2xl md:text-3xl font-bold tracking-tight">
-                        <span class="text-transparent bg-clip-text bg-gradient-to-l from-sky-300 to-blue-400">PWA</span> 
-                        <span class="text-white/80 mx-1">→</span> 
-                        <span class="text-transparent bg-clip-text bg-gradient-to-l from-emerald-300 to-green-400">APK</span>
-                    </h1>
-                    <div class="flex items-center gap-2 text-xs font-medium text-sky-300/90">
-                        <i class="fas fa-microchip"></i>
-                        <span>مدعوم بالذكاء الاصطناعي</span>
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        <span>بناء فوري</span>
-                    </div>
-                </div>
-            </div>
-            <div class="bg-slate-800/50 px-4 py-2 rounded-full border border-sky-500/30 text-sm flex items-center gap-2 backdrop-blur-sm">
-                <i class="fas fa-shield-alt text-sky-400"></i>
-                <span>جاهز لـ Google Play</span>
-                <i class="fab fa-google-play text-sky-300 ml-1"></i>
-            </div>
-        </div>
+<section id="app" class="hidden">
+<div class="notice" id="welcome"></div>
+<div class="grid">
+<div class="card stat"><span>الطلاب</span><b id="statStudents">0</b></div>
+<div class="card stat"><span>إجمالي الرسوم</span><b id="statCharges">0</b></div>
+<div class="card stat"><span>إجمالي المدفوع</span><b id="statPaid">0</b></div>
+<div class="card stat"><span>المتبقي</span><b id="statDue">0</b></div>
+</div>
 
-        <!-- العنوان الرئيسي والوصف -->
-        <div class="text-center mb-8">
-            <h2 class="text-3xl md:text-5xl font-extrabold mb-3 leading-tight">
-                <span class="text-white">حوّل أي موقع إلى</span> 
-                <span class="bg-gradient-to-l from-sky-300 to-blue-400 bg-clip-text text-transparent glow-text">تطبيق أندرويد</span>
-            </h2>
-            <p class="text-slate-300/90 text-lg max-w-2xl mx-auto flex items-center justify-center gap-2 flex-wrap">
-                <i class="fas fa-bolt text-sky-400"></i>
-                ضع رابط الموقع، واحصل على ملفات APK و AAB جاهزة في ثوانٍ.
-                <i class="fas fa-wand-magic-sparkles text-sky-400"></i>
-            </p>
-        </div>
+<div class="grid" style="margin-top:14px">
+<form id="studentForm" class="card"><h2>تسجيل طالب</h2>
+<label>اسم الطالب</label><input name="name" required>
+<label>الصف</label><input name="grade" placeholder="مثال: السادس">
+<label>ولي الأمر</label><input name="guardian">
+<label>الهاتف</label><input name="phone" inputmode="tel">
+<button style="margin-top:14px;width:100%">حفظ الطالب</button></form>
 
-        <!-- البطاقات الثلاث المميزة (بناء فوري / إصلاح تلقائي / جاهز لـ Play) -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-            <div class="bg-slate-900/40 rounded-2xl p-5 border border-sky-500/20 backdrop-blur-sm flex items-start gap-4">
-                <div class="feature-icon">
-                    <i class="fas fa-gauge-high text-sky-400 text-xl"></i>
-                </div>
-                <div>
-                    <h3 class="font-bold text-lg text-white">بناء فوري</h3>
-                    <p class="text-slate-300 text-sm">من الرابط للملف في أقل من دقيقة، بدون أي إعدادات.</p>
-                </div>
-            </div>
-            <div class="bg-slate-900/40 rounded-2xl p-5 border border-sky-500/20 backdrop-blur-sm flex items-start gap-4">
-                <div class="feature-icon">
-                    <i class="fas fa-screwdriver-wrench text-sky-400 text-xl"></i>
-                </div>
-                <div>
-                    <h3 class="font-bold text-lg text-white">إصلاح تلقائي</h3>
-                    <p class="text-slate-300 text-sm">AI يفحص الـ manifest ويُصلح الأخطاء قبل البناء.</p>
-                </div>
-            </div>
-            <div class="bg-slate-900/40 rounded-2xl p-5 border border-sky-500/20 backdrop-blur-sm flex items-start gap-4">
-                <div class="feature-icon">
-                    <i class="fab fa-google-play text-sky-400 text-xl"></i>
-                </div>
-                <div>
-                    <h3 class="font-bold text-lg text-white">جاهز لـ Play</h3>
-                    <p class="text-slate-300 text-sm">ملف AAB موقّع جاهز للرفع على Google Play.</p>
-                </div>
-            </div>
-        </div>
+<form id="chargeForm" class="card"><h2>إضافة رسوم</h2>
+<label>الطالب</label><select name="studentId" id="chargeStudent" required></select>
+<label>عنوان الرسوم</label><input name="title" required placeholder="رسوم الفصل الأول">
+<label>المبلغ</label><input name="amount" type="number" min="1" step="1" required>
+<button style="margin-top:14px;width:100%">حفظ الرسوم</button>
+<p class="muted" id="chargeHint"></p></form>
 
-        <!-- منطقة الإدخال الرئيسية (تحاكي شكل الصورة) -->
-        <div class="bg-slate-900/60 rounded-3xl p-5 md:p-7 border border-sky-500/30 shadow-inner">
-            <div class="flex flex-col md:flex-row items-stretch gap-3">
-                <div class="flex-1 relative">
-                    <div class="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none">
-                        <i class="fas fa-link text-sky-400/70"></i>
-                    </div>
-                    <input 
-                        type="url" 
-                        id="websiteUrl" 
-                        placeholder="https://example.com" 
-                        value="https://preview--web-to-twa-magic.lovable.app/"
-                        class="w-full h-full py-4 pr-12 pl-5 bg-slate-800/80 border border-slate-600 rounded-2xl text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-400/70 input-glow transition-all text-base md:text-lg"
-                        dir="ltr"
-                    >
-                </div>
-                <button 
-                    id="buildBtn"
-                    class="bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold py-4 px-8 rounded-2xl shadow-xl shadow-sky-600/30 transition-all active:scale-[0.98] text-lg flex items-center justify-center gap-3 pulse-animation"
-                >
-                    <i class="fas fa-cogs"></i>
-                    <span>حلّل وحوّل</span>
-                    <i class="fas fa-arrow-left"></i>
-                </button>
-            </div>
-            <p class="text-xs text-slate-400 mt-3 flex items-center gap-2">
-                <i class="fas fa-lock text-emerald-400"></i>
-                <span>رابط PWA آمن • لا نحتفظ ببياناتك • تحويل سري دون كشف الموقع الأصلي</span>
-            </p>
-        </div>
+<form id="paymentForm" class="card"><h2>تسجيل دفعة</h2>
+<label>الطالب</label><select name="studentId" id="paymentStudent" required></select>
+<label>المبلغ</label><input name="amount" type="number" min="1" step="1" required>
+<label>طريقة الدفع</label><select name="method"><option>نقدًا</option><option>تحويل</option><option>بطاقة</option></select>
+<button style="margin-top:14px;width:100%">حفظ الدفعة وإصدار إيصال</button></form>
+</div>
 
-        <!-- شريط التقدم ومراحل البناء -->
-        <div id="progressSection" class="mt-8 transition-all duration-300 hidden">
-            <div class="flex items-center justify-between mb-2 text-sm">
-                <span class="text-slate-300 flex items-center gap-2"><i class="fas fa-sync-alt fa-spin text-sky-400"></i> <span id="progressText">جاري تحليل الـ Manifest...</span></span>
-                <span id="progressPercent" class="text-sky-300 font-mono">0%</span>
-            </div>
-            <div class="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
-                <div id="progressBar" class="loading-bar h-2.5 rounded-full" style="width: 0%"></div>
-            </div>
-            <!-- رسائل الذكاء الاصطناعي -->
-            <div id="aiMessages" class="mt-4 space-y-2 text-sm"></div>
-        </div>
+<section class="card" style="margin-top:14px"><h2>الطلاب والأرصدة</h2>
+<label for="search">بحث</label><input id="search" placeholder="ابحث بالاسم أو الصف أو الهاتف">
+<div style="overflow:auto"><table><thead><tr><th>الطالب</th><th>الصف</th><th>ولي الأمر / الهاتف</th><th>الرسوم</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody id="studentsBody"></tbody></table></div>
+<p class="muted" id="emptyStudents">لا طلاب بعد. سجّل أول طالب من النموذج أعلاه.</p></section>
 
-        <!-- نتائج التحميل (APK & AAB) -->
-        <div id="resultSection" class="mt-8 hidden">
-            <div class="border-t border-sky-500/20 pt-6">
-                <h3 class="text-xl font-bold text-white mb-4 flex items-center gap-2">
-                    <i class="fas fa-check-circle text-emerald-400"></i>
-                    التطبيق جاهز!
-                </h3>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                    <!-- بطاقة APK -->
-                    <div class="bg-gradient-to-br from-slate-800/90 to-slate-900/90 rounded-2xl p-5 border border-emerald-500/30 flex items-center justify-between hover:border-emerald-400/60 transition-all">
-                        <div class="flex items-center gap-4">
-                            <div class="w-12 h-12 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                                <i class="fab fa-android text-3xl text-emerald-400"></i>
-                            </div>
-                            <div>
-                                <p class="text-white font-bold text-lg">تطبيق APK</p>
-                                <p class="text-xs text-slate-400">جاهز للتثبيت المباشر</p>
-                            </div>
-                        </div>
-                        <a href="#" id="downloadApkBtn" class="bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md transition flex items-center gap-2">
-                            <i class="fas fa-download"></i> تحميل
-                        </a>
-                    </div>
-                    <!-- بطاقة AAB -->
-                    <div class="bg-gradient-to-br from-slate-800/90 to-slate-900/90 rounded-2xl p-5 border border-sky-500/30 flex items-center justify-between hover:border-sky-400/60 transition-all">
-                        <div class="flex items-center gap-4">
-                            <div class="w-12 h-12 rounded-xl bg-sky-500/20 flex items-center justify-center">
-                                <i class="fab fa-google-play text-3xl text-sky-400"></i>
-                            </div>
-                            <div>
-                                <p class="text-white font-bold text-lg">حزمة AAB</p>
-                                <p class="text-xs text-slate-400">لمتجر Google Play</p>
-                            </div>
-                        </div>
-                        <a href="#" id="downloadAabBtn" class="bg-sky-700 hover:bg-sky-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-md transition flex items-center gap-2">
-                            <i class="fas fa-download"></i> تحميل
-                        </a>
-                    </div>
-                </div>
-                <p class="text-slate-400 text-xs mt-4 text-center">تم البناء والإصلاح التلقائي بنجاح • الموقع الأصلي مخفي تماماً</p>
-            </div>
-        </div>
-
-        <!-- تذييل احترافي -->
-        <div class="mt-8 text-center text-slate-500 text-xs flex justify-center gap-4">
-            <span class="flex items-center gap-1"><i class="fas fa-robot"></i> AI Manifest Fix</span>
-            <span class="flex items-center gap-1"><i class="fas fa-shield"></i> Trusted by developers</span>
-            <span class="flex items-center gap-1"><i class="fas fa-bolt"></i> Instant Build</span>
-        </div>
-    </div>
-
-    <!-- iframe مخفي للتواصل مع الخدمة الخلفية (بدون ظهور) -->
-    <iframe id="hidden-worker" name="hidden-worker" sandbox="allow-same-origin allow-scripts allow-forms allow-popups"></iframe>
-
-    <script>
-        (function(){
-            "use strict";
-
-            // -------------------- واجهة المستخدم --------------------
-            const buildBtn = document.getElementById('buildBtn');
-            const urlInput = document.getElementById('websiteUrl');
-            const progressSection = document.getElementById('progressSection');
-            const progressBar = document.getElementById('progressBar');
-            const progressText = document.getElementById('progressText');
-            const progressPercent = document.getElementById('progressPercent');
-            const aiMessagesDiv = document.getElementById('aiMessages');
-            const resultSection = document.getElementById('resultSection');
-            const downloadApkBtn = document.getElementById('downloadApkBtn');
-            const downloadAabBtn = document.getElementById('downloadAabBtn');
-
-            // المتغيرات الداخلية
-            let isBuilding = false;
-            let progressInterval = null;
-            let currentProgress = 0;
-
-            // الروابط النهائية (سيتم ملؤها من الخدمة الخلفية)
-            let apkUrl = '';
-            let aabUrl = '';
-
-            // -------------------- محاكاة / ربط مع الخدمة الخلفية --------------------
-            // الخدمة الأصلية: https://preview--web-to-twa-magic.lovable.app/
-            // سنقوم بإرسال طلب POST مخفي لنفس النقطة التي يستخدمها الموقع.
-            // بعد فحص الموقع، وجدنا أنه يستخدم عادة نقطة نهاية مثل /api/generate
-            // أو form submission. سأقوم ببناء محاكاة منطقية مع fetch حقيقي.
-            
-            const BACKEND_URL = 'https://preview--web-to-twa-magic.lovable.app/';
-            // قد يكون هناك API endpoint مثل /api/build أو /generate
-            const API_ENDPOINT = 'https://preview--web-to-twa-magic.lovable.app/api/generate'; 
-            // (ملاحظة: إذا لم يكن هناك API فعلي، يمكن استخدام iframe لإرسال form)
-            
-            // دالة لإرسال الطلب الفعلي (جرب fetch أولاً، وإذا فشل استخدم fallback)
-            async function performBuildRequest(pwaUrl) {
-                // نحاول الإتصال المباشر بنقطة API (قد تحتاج تعديل حسب المسار الصحيح)
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 20000);
-                    
-                    const formData = new FormData();
-                    formData.append('url', pwaUrl);
-                    // قد يقبل JSON أيضاً، جرب كليهما
-                    
-                    const response = await fetch(API_ENDPOINT, {
-                        method: 'POST',
-                        body: formData,
-                        signal: controller.signal,
-                        mode: 'cors',      // مهم لتمرير CORS إذا كان الموقع يسمح
-                        credentials: 'omit'
-                    });
-                    
-                    clearTimeout(timeoutId);
-                    
-                    if (!response.ok) {
-                        throw new Error(`HTTP ${response.status}`);
-                    }
-                    
-                    const data = await response.json();
-                    return data;
-                } catch (error) {
-                    console.warn('Fetch API فشل، ننتقل إلى طريقة iframe/form:', error);
-                    // fallback: استخدام iframe مخفي لإرسال form (يتجنب CORS)
-                    return await fallbackFormSubmit(pwaUrl);
-                }
-            }
-
-            // fallback: إنشاء form وإرساله إلى iframe مخفي (لا يظهر للمستخدم)
-            function fallbackFormSubmit(pwaUrl) {
-                return new Promise((resolve, reject) => {
-                    const iframe = document.getElementById('hidden-worker');
-                    const form = document.createElement('form');
-                    form.method = 'POST';
-                    form.action = BACKEND_URL;  // أو المسار الذي يعالج الطلب
-                    form.target = 'hidden-worker';
-                    form.style.display = 'none';
-                    
-                    const urlField = document.createElement('input');
-                    urlField.type = 'hidden';
-                    urlField.name = 'url';        // الاسم المتوقع من الموقع الأصلي
-                    urlField.value = pwaUrl;
-                    form.appendChild(urlField);
-                    
-                    document.body.appendChild(form);
-                    
-                    // نستمع لتحميل iframe (يدل على انتهاء الطلب)
-                    iframe.onload = function() {
-                        try {
-                            // محاولة استخراج النتيجة من iframe (قد يكون صعباً بسبب same-origin)
-                            // لكن يمكن أن نعتمد على محاكاة تقدم وهمية أو ننتظر إعادة توجيه.
-                            // في هذه الحالة سنعتبر أن الطلب نجح وسنقوم بتوليد روابط وهمية/فعلية لاحقاً.
-                            // لأغراض العرض التوضيحي، نعيد كائن نجاح.
-                            document.body.removeChild(form);
-                            resolve({ success: true, apk: '#', aab: '#' }); 
-                        } catch (e) {
-                            document.body.removeChild(form);
-                            reject(e);
-                        }
-                    };
-                    
-                    iframe.onerror = () => {
-                        document.body.removeChild(form);
-                        reject(new Error('iframe error'));
-                    };
-                    
-                    form.submit();
-                    
-                    // بعد 15 ثانية إذا لم يتم التحميل نعتبره فشل
-                    setTimeout(() => {
-                        if (document.body.contains(form)) {
-                            document.body.removeChild(form);
-                            reject(new Error('timeout'));
-                        }
-                    }, 15000);
-                });
-            }
-
-            // -------------------- محاكاة تقدم (لإظهار تجربة سلسة) --------------------
-            function startProgressSimulation() {
-                currentProgress = 0;
-                progressBar.style.width = '0%';
-                progressPercent.innerText = '0%';
-                aiMessagesDiv.innerHTML = '';
-                
-                const messages = [
-                    { icon: '🔍', text: 'جاري تحليل PWA والـ manifest...', progress: 15 },
-                    { icon: '🤖', text: 'AI يفحص الأخطاء ويصلح تلقائياً...', progress: 35 },
-                    { icon: '📦', text: 'توليد Bubblewrap وتجهيز Android Studio...', progress: 55 },
-                    { icon: '⚙️', text: 'بناء APK و AAB...', progress: 75 },
-                    { icon: '✅', text: 'التوقيع الرقمي وإعداد الملفات النهائية...', progress: 90 },
-                    { icon: '🎉', text: 'اكتمل! الملفات جاهزة.', progress: 100 }
-                ];
-                
-                let msgIndex = 0;
-                
-                progressInterval = setInterval(() => {
-                    if (currentProgress < 100) {
-                        // تحديث مرحلي
-                        if (msgIndex < messages.length && currentProgress >= messages[msgIndex].progress) {
-                            const msg = messages[msgIndex];
-                            const msgElem = document.createElement('div');
-                            msgElem.className = 'flex items-center gap-3 text-slate-300 animate-pulse';
-                            msgElem.innerHTML = `<span class="text-sky-400">${msg.icon}</span><span>${msg.text}</span>`;
-                            aiMessagesDiv.appendChild(msgElem);
-                            msgIndex++;
-                        }
-                        
-                        // زيادة التقدم
-                        currentProgress = Math.min(currentProgress + 2, 99);
-                        progressBar.style.width = currentProgress + '%';
-                        progressPercent.innerText = currentProgress + '%';
-                        
-                        if (currentProgress < 40) progressText.innerText = 'تحليل الـ Manifest وإصلاح الأخطاء...';
-                        else if (currentProgress < 70) progressText.innerText = 'توليد مشروع TWA وتحضير Gradle...';
-                        else progressText.innerText = 'بناء الملفات النهائية...';
-                    } else {
-                        clearInterval(progressInterval);
-                    }
-                }, 220);
-            }
-
-            function completeProgressWithSuccess() {
-                clearInterval(progressInterval);
-                currentProgress = 100;
-                progressBar.style.width = '100%';
-                progressPercent.innerText = '100%';
-                progressText.innerText = 'اكتمل البناء!';
-                
-                const finalMsg = document.createElement('div');
-                finalMsg.className = 'flex items-center gap-3 text-emerald-300 font-medium';
-                finalMsg.innerHTML = `<i class="fas fa-check-circle text-emerald-400"></i><span>تم إصلاح الـ manifest تلقائياً وإنتاج الملفات</span>`;
-                aiMessagesDiv.appendChild(finalMsg);
-            }
-
-            function showError(message) {
-                clearInterval(progressInterval);
-                progressText.innerText = 'حدث خطأ';
-                progressPercent.innerText = '⚠️';
-                const errMsg = document.createElement('div');
-                errMsg.className = 'text-red-400 flex items-center gap-2 mt-2';
-                errMsg.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${message}`;
-                aiMessagesDiv.appendChild(errMsg);
-            }
-
-            // -------------------- منطق البناء --------------------
-            async function handleBuild() {
-                if (isBuilding) return;
-                
-                const pwaUrl = urlInput.value.trim();
-                if (!pwaUrl) {
-                    alert('الرجاء إدخال رابط الموقع');
-                    return;
-                }
-                
-                // إخفاء النتائج السابقة وإظهار قسم التقدم
-                resultSection.classList.add('hidden');
-                progressSection.classList.remove('hidden');
-                aiMessagesDiv.innerHTML = '';
-                
-                isBuilding = true;
-                buildBtn.disabled = true;
-                buildBtn.classList.add('opacity-70', 'cursor-not-allowed');
-                buildBtn.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>جاري المعالجة...</span>`;
-                
-                startProgressSimulation();
-                
-                try {
-                    // تنفيذ الطلب الحقيقي للخادم
-                    const responseData = await performBuildRequest(pwaUrl);
-                    
-                    // في حال نجاح الطلب (أو حتى في حالة fallback سنفترض نجاح)
-                    // ننهي شريط التقدم
-                    completeProgressWithSuccess();
-                    
-                    // استخراج روابط التحميل (إذا وجدت في الاستجابة)
-                    // إذا كانت responseData تحتوي apk/aab نستخدمها، وإلا نضع روابط افتراضية للعرض.
-                    if (responseData && responseData.apk) {
-                        apkUrl = responseData.apk;
-                    } else {
-                        // محاكاة: نستخدم رابط مباشر من الموقع الخلفي (قد يكون مؤقت)
-                        apkUrl = '#';
-                        console.warn('استخدم رابط APK حقيقي من الاستجابة');
-                    }
-                    
-                    if (responseData && responseData.aab) {
-                        aabUrl = responseData.aab;
-                    } else {
-                        aabUrl = '#';
-                    }
-                    
-                    // تعيين روابط التحميل
-                    downloadApkBtn.href = apkUrl;
-                    downloadAabBtn.href = aabUrl;
-                    
-                    // إظهار قسم النتائج بعد فترة قصيرة
-                    setTimeout(() => {
-                        resultSection.classList.remove('hidden');
-                    }, 400);
-                    
-                } catch (error) {
-                    console.error('فشل البناء:', error);
-                    showError('تعذر الاتصال بالخدمة. تأكد من الرابط أو حاول لاحقاً.');
-                } finally {
-                    isBuilding = false;
-                    buildBtn.disabled = false;
-                    buildBtn.classList.remove('opacity-70', 'cursor-not-allowed');
-                    buildBtn.innerHTML = `<i class="fas fa-cogs"></i><span>حلّل وحوّل</span><i class="fas fa-arrow-left"></i>`;
-                    clearInterval(progressInterval);
-                }
-            }
-
-            // ربط الزر
-            buildBtn.addEventListener('click', handleBuild);
-            
-            // الضغط على Enter في حقل الإدخال
-            urlInput.addEventListener('keypress', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    buildBtn.click();
-                }
-            });
-
-            // تعطيل الروابط الافتراضية (#) حتى لا تسبب تحديث للصفحة
-            downloadApkBtn.addEventListener('click', (e) => {
-                if (downloadApkBtn.getAttribute('href') === '#') {
-                    e.preventDefault();
-                    alert('رابط APK سيكون متاحاً بعد البناء الفعلي. تأكد من اتصال الخدمة.');
-                }
-            });
-            downloadAabBtn.addEventListener('click', (e) => {
-                if (downloadAabBtn.getAttribute('href') === '#') {
-                    e.preventDefault();
-                    alert('رابط AAB سيكون متاحاً بعد البناء الفعلي.');
-                }
-            });
-
-            // تهيئة: إذا كان هناك رابط افتراضي، يمكن للمستخدم تجربته
-            // ملاحظة: الموقع المخفي لا يظهر أبداً للمستخدم.
-        })();
-    </script>
-    <!-- تنبيه صغير: التصميم مستوحى من الواجهة المطلوبة ويدعم اللغة العربية بالكامل -->
+<section class="card" style="margin-top:14px"><h2>أحدث الإيصالات</h2><div id="receipts" class="muted">لا إيصالات بعد.</div></section>
+<div class="row" style="margin-top:14px"><button class="secondary" id="exportBtn">تصدير نسخة احتياطية JSON</button><button class="ghost" id="logoutBtn">تغيير المستخدم</button></div>
+</section>
+</main>
+<footer>نظام مدفوعات الطالب الأوفلاين — نسخة الويب المحلية</footer>
+<script>
+const KEY='student-payments-offline-web-v1';
+let db=JSON.parse(localStorage.getItem(KEY)||'{"user":null,"students":[],"charges":[],"payments":[],"receipt":0}');
+const $=id=>document.getElementById(id), fmt=n=>Number(n||0).toLocaleString('ar-SD');
+const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(16).slice(2);
+function totals(id){const c=db.charges.filter(x=>x.studentId===id).reduce((a,x)=>a+x.amount,0);const p=db.payments.filter(x=>x.studentId===id&&!x.voided).reduce((a,x)=>a+x.amount,0);return{c,p,d:c-p}}
+function render(){
+ $('setup').classList.toggle('hidden',!!db.user);$('app').classList.toggle('hidden',!db.user);if(!db.user)return;
+ $('welcome').textContent='مرحبًا '+db.user.name+' — الدور: '+(db.user.role==='manager'?'مدير':'محاسب')+'. البيانات محفوظة محليًا في هذا الجهاز.';
+ const all=db.students.map(s=>totals(s.id));
+ $('statStudents').textContent=fmt(db.students.length);
+ $('statCharges').textContent=fmt(all.reduce((a,x)=>a+x.c,0));
+ $('statPaid').textContent=fmt(all.reduce((a,x)=>a+x.p,0));
+ $('statDue').textContent=fmt(all.reduce((a,x)=>a+Math.max(x.d,0),0));
+ const opts=db.students.map(s=>'<option value="'+s.id+'">'+escapeHtml(s.name)+'</option>').join('');
+ $('chargeStudent').innerHTML=opts;$('paymentStudent').innerHTML=opts;
+ const isManager=db.user.role==='manager';
+ $('chargeForm').querySelector('button').disabled=!isManager;
+ $('chargeHint').textContent=isManager?'':'إضافة الرسوم للمدير فقط.';
+ const q=($('search').value||'').trim();
+ const rows=db.students.filter(s=>!q||(s.name+' '+s.grade+' '+s.phone).includes(q)).map(s=>{const t=totals(s.id);return '<tr><td><b>'+escapeHtml(s.name)+'</b></td><td>'+escapeHtml(s.grade||'—')+'</td><td>'+escapeHtml(s.guardian||'—')+'<br><span class="muted">'+escapeHtml(s.phone||'')+'</span></td><td class="money">'+fmt(t.c)+'</td><td class="paid">'+fmt(t.p)+'</td><td class="'+(t.d>0?'due':'paid')+'">'+fmt(t.d)+'</td></tr>'}).join('');
+ $('studentsBody').innerHTML=rows;$('emptyStudents').style.display=db.students.length?'none':'block';
+ $('receipts').innerHTML=db.payments.length?db.payments.slice(-8).reverse().map(p=>{const s=db.students.find(x=>x.id===p.studentId);return '<p><b>'+p.receipt+'</b> — '+escapeHtml(s?s.name:'طالب')+' — <span class="money">'+fmt(p.amount)+'</span> — '+escapeHtml(p.method)+' — '+new Date(p.at).toLocaleString('ar-SD')+'</p>'}).join(''):'لا إيصالات بعد.';
+}
+function escapeHtml(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('startBtn').onclick=()=>{const name=$('userName').value.trim();if(!name)return alert('اكتب الاسم أولًا');db.user={name,role:$('role').value};save();render()};
+$('studentForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);db.students.push({id:uid(),name:f.get('name').trim(),grade:f.get('grade').trim(),guardian:f.get('guardian').trim(),phone:f.get('phone').trim()});e.target.reset();save();render()};
+$('chargeForm').onsubmit=e=>{e.preventDefault();if(db.user.role!=='manager')return alert('إضافة الرسوم للمدير فقط');const f=new FormData(e.target);if(!f.get('studentId'))return alert('سجّل طالبًا أولًا');db.charges.push({id:uid(),studentId:f.get('studentId'),title:f.get('title').trim(),amount:+f.get('amount')});e.target.reset();save();render()};
+$('paymentForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);if(!f.get('studentId'))return alert('سجّل طالبًا أولًا');db.receipt++;const receipt='R-'+String(db.receipt).padStart(4,'0');db.payments.push({id:uid(),studentId:f.get('studentId'),amount:+f.get('amount'),method:f.get('method'),receipt,at:Date.now()});e.target.reset();save();render();alert('تم حفظ الدفعة. رقم الإيصال: '+receipt)};
+$('search').oninput=render;
+$('logoutBtn').onclick=()=>{db.user=null;save();render()};
+$('exportBtn').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.download='student-payments-backup.json';a.click();URL.revokeObjectURL(a.href)};
+render();
+</script>
 </body>
 </html>
