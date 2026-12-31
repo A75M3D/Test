@@ -6,13 +6,14 @@ const os = require('os');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite'); // SQLite مدمجة في Node 24 — دون بناء أصلي ودون Python
 
 const PORT = Number(process.env.PORT || 3000);
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'city-mall.db');
 
-const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL');
+function transaction(fn){ return (...args)=>{ db.exec('BEGIN'); try{ const r=fn(...args); db.exec('COMMIT'); return r; }catch(e){ db.exec('ROLLBACK'); throw e; } }; }
 db.exec(`
 CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, qty REAL NOT NULL DEFAULT 0, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sales (id TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);
@@ -51,7 +52,7 @@ function cleanProduct(p) {
 /* تطبيق عملية واحدة بمعاملة ذرية. الحكم المركزي للكمية هنا:
    البيع لا ينجح إلا إذا الكمية المركزية تكفي، وكل عملية برقم UUID
    فإعادة إرسالها بعد انقطاع لا تُحتسب مرتين. */
-const applyOp = db.transaction((op) => {
+const applyOp = transaction((op) => {
   if (!op || typeof op.opId !== 'string' || !op.opId || typeof op.type !== 'string') {
     return { ok: false, error: 'عملية غير صالحة' };
   }
@@ -88,7 +89,7 @@ const applyOp = db.transaction((op) => {
 });
 
 /* أول جهاز يتصل بقاعدة فارغة يزرع بياناته المحلية؛ بعدها السيرفر هو الحقيقة. */
-const importInitial = db.transaction((payload) => {
+const importInitial = transaction((payload) => {
   if (q.countProducts.get().n > 0) return false;
   const products = Array.isArray(payload && payload.products) ? payload.products : [];
   for (const raw of products) {
