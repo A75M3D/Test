@@ -69,7 +69,7 @@ async function main() {
   assert.strictEqual(unauthInfo.status, 401, '/api/info مكشوف دون دخول');
   const loginRes = await (await fetch(base + '/api/hospital/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'TestAdmin@2027' }),
+    body: JSON.stringify({ email: 'admin@alzahraa.local', password: 'TestAdmin@2027' }),
   })).json();
   await fetch(base + '/api/hospital/change-password', { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + loginRes.token },

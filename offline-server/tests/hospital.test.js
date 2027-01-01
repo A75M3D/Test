@@ -25,11 +25,11 @@ async function main() {
   assert(page.includes('مستشفى الزهراء') && page.includes('تسجيل الدخول'), 'واجهة المستشفى لا تُخدم');
 
   // كلمة مرور خاطئة تُرفض
-  let r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'admin', password: 'wrong' }) });
+  let r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'admin@alzahraa.local', password: 'wrong' }) });
   assert.strictEqual(r.status, 401);
 
   // دخول الأدمن الأول
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'admin', password: 'Zahraa@2027' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'admin@alzahraa.local', password: 'Zahraa@2027' }) });
   assert.strictEqual(r.body.ok, true, 'دخول الأدمن فشل');
   const adminToken = r.body.token;
   assert.strictEqual(r.body.user.role, 'admin');
@@ -46,18 +46,18 @@ async function main() {
   assert.strictEqual(r.status, 401);
 
   // الأدمن يضيف طبيبًا واستقبالًا
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'doctor1', name: 'د. اختبار', role: 'doctor', password: 'doctor123' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', name: 'د. اختبار', role: 'doctor', password: 'doctor123' }) }, adminToken);
   assert.strictEqual(r.body.ok, true, 'إضافة طبيب فشلت: ' + JSON.stringify(r.body));
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'desk1', name: 'موظف استقبال', role: 'reception', password: 'desk1234' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'desk1@test.local', name: 'موظف استقبال', role: 'reception', password: 'desk1234' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
 
   // تكرار اسم المستخدم يُرفض
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'doctor1', name: 'مكرر', role: 'nurse', password: 'nurse123' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', name: 'مكرر', role: 'nurse', password: 'nurse123' }) }, adminToken);
   assert.strictEqual(r.status, 409);
 
   // دخول الطبيب والاستقبال
-  const doc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor123' }) })).body;
-  const desk = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'desk1', password: 'desk1234' }) })).body;
+  const doc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', password: 'doctor123' }) })).body;
+  const desk = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'desk1@test.local', password: 'desk1234' }) })).body;
   assert(doc.token && desk.token);
   await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'doctor123', next: 'doctor456' }) }, doc.token);
   await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'desk1234', next: 'desk5678' }) }, desk.token);
@@ -112,22 +112,22 @@ async function main() {
 
   // صورة بروفايل مستخدم: الأدمن يضيفها وتظهر في الدخول وتُبث لحظيًا
   const users = (await call('/api/hospital/users', {}, adminToken)).body.users;
-  const doctorRow = users.find(u => u.username === 'doctor1');
+  const doctorRow = users.find(u => u.email === 'doctor1@test.local');
   const profEv = new Promise(res => sDoc.on('h:profile', res));
   r = await call('/api/hospital/users/' + doctorRow.id, { method: 'PUT', body: JSON.stringify({ avatar: png }) }, adminToken);
   assert.strictEqual(r.body.user.avatar, png, 'صورة بروفايل المستخدم لم تُحفظ');
   const pev = await profEv;
   assert.strictEqual(pev.userId, doctorRow.id);
   assert.strictEqual(pev.avatar, png, 'بث صورة البروفايل لم يصل');
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor456' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', password: 'doctor456' }) });
   assert.strictEqual(r.body.user.avatar, png, 'صورة البروفايل لا تظهر عند الدخول');
 
   // واجهة: أنيميشن دخول، زر إغلاق الشريط، طباعة فواتير، صوت مميز
   assert(page.includes('ecg') && page.includes('sideClose') && page.includes('printDoc') && page.includes('chime') && page.includes('renderDevices') && page.includes('copyJoin') && page.includes('ربط الأجهزة'), 'تحسينات الواجهة غير موجودة');
 
   // المراسلة: نص + ملف، بث لحظي للمستلم، دون حد حجم، غير المسجل مرفوض
-  const docRow = users.find(u => u.username === 'doctor1');
-  const deskRow = users.find(u => u.username === 'desk1');
+  const docRow = users.find(u => u.email === 'doctor1@test.local');
+  const deskRow = users.find(u => u.email === 'desk1@test.local');
   const msgEv = new Promise(res => sDoc.on('h:message', m => { if (m.body === 'سلام يا دكتور') res(m); }));
   r = await call('/api/hospital/messages', { method: 'POST', body: JSON.stringify({
     toId: docRow.id, body: 'سلام يا دكتور',
@@ -208,28 +208,28 @@ async function main() {
   // إنشاء حساب ذاتي: معلّق، لا دخول قبل موافقة الأدمن، إشعار لحظي للأدمن، والأدمن يحدد الدور
   const sAdmin = ioClient(base + '/hospital', { auth: { token: adminToken }, transports: ['polling'] });
   await new Promise((res, rej) => { sAdmin.on('connect', res); sAdmin.on('connect_error', rej); });
-  const regEv = new Promise(res => sAdmin.on('h:registration', ev => { if (ev.user.username === 'nurse1') res(ev); }));
+  const regEv = new Promise(res => sAdmin.on('h:registration', ev => { if (ev.user.email === 'nurse1@test.local') res(ev); }));
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'nurse1', name: 'ممرضة اختبار', role: 'nurse', password: 'nurse123',
+    email: 'nurse1@test.local', name: 'ممرضة اختبار', role: 'nurse', password: 'nurse123',
     specialty: 'تمريض طوارئ', whatsapp: '+249912345678' }) });
   assert.strictEqual(r.body.ok, true, 'إنشاء الحساب الذاتي فشل: ' + JSON.stringify(r.body));
   assert.strictEqual(r.body.pending, true);
   const rev = await regEv;
   assert(rev.pendingCount >= 1 && rev.user.status === 'pending', 'إشعار طلب الانضمام لم يصل الأدمن');
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'nurse1', password: 'nurse123' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'nurse1@test.local', password: 'nurse123' }) });
   assert.strictEqual(r.status, 403, 'المعلّق دخل قبل الموافقة');
   assert.strictEqual(r.body.pending, true);
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'nurse1', name: 'مكررة', role: 'nurse', password: 'nurse123' }) });
+    email: 'nurse1@test.local', name: 'مكررة', role: 'nurse', password: 'nurse123' }) });
   assert.strictEqual(r.status, 409, 'طلب مكرر قُبل');
-  const nurseRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.username === 'nurse1');
+  const nurseRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.email === 'nurse1@test.local');
   assert.strictEqual(nurseRow.status, 'pending');
   r = await call('/api/hospital/users/' + nurseRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'lab' }) }, doc.token);
   assert.strictEqual(r.status, 403, 'غير الأدمن وافق على طلب');
   r = await call('/api/hospital/users/' + nurseRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'lab' }) }, adminToken);
   assert.strictEqual(r.body.ok, true, 'موافقة الأدمن فشلت');
   assert.strictEqual(r.body.user.role, 'lab', 'الأدمن لم يحدد الدور عند الموافقة');
-  const nurse = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'nurse1', password: 'nurse123' }) })).body;
+  const nurse = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'nurse1@test.local', password: 'nurse123' }) })).body;
   assert(nurse.token && nurse.user.role === 'lab' && !nurse.user.mustChange, 'الدخول بعد الموافقة فشل');
   r = await call('/api/hospital/op', { method: 'POST', body: JSON.stringify({ opId: randomUUID(), collection: 'labOrders', action: 'upsert', item: { id: 'lab-reg', patientName: 'س', test: 'CBC' } }) }, nurse.token);
   assert.strictEqual(r.body.ok, true, 'صلاحية الدور المعتمد لا تعمل');
@@ -238,36 +238,36 @@ async function main() {
 
   // الرفض: لا دخول، ويقدر يعيد الطلب من جديد
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'rej1', name: 'طلب مرفوض', role: 'reception', password: 'rej12345' }) });
+    email: 'rej1@test.local', name: 'طلب مرفوض', role: 'reception', password: 'rej12345' }) });
   assert.strictEqual(r.body.ok, true);
-  const rejRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.username === 'rej1');
+  const rejRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.email === 'rej1@test.local');
   r = await call('/api/hospital/users/' + rejRow.id + '/reject', { method: 'POST', body: '{}' }, adminToken);
   assert.strictEqual(r.body.ok, true, 'رفض الطلب فشل');
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'rej1', password: 'rej12345' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'rej1@test.local', password: 'rej12345' }) });
   assert.strictEqual(r.status, 403, 'المرفوض دخل');
   assert.strictEqual(r.body.rejected, true);
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'rej1', name: 'طلب مرفوض', role: 'accountant', password: 'rej99999' }) });
+    email: 'rej1@test.local', name: 'طلب مرفوض', role: 'accountant', password: 'rej99999' }) });
   assert.strictEqual(r.body.ok, true, 'إعادة الطلب بعد الرفض فشلت');
   r = await call('/api/hospital/users/' + rejRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'accountant' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'rej1', password: 'rej99999' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'rej1@test.local', password: 'rej99999' }) });
   assert.strictEqual(r.body.ok, true, 'الدخول بعد إعادة الطلب والموافقة فشل');
   assert(!page.includes('مول المدينة'), 'كلمة مول المدينة ما زالت في واجهة المستشفى');
   assert(page.includes('registerForm') && page.includes('إنشاء حساب جديد') && page.includes('approveUser') && page.includes('h:registration'),
     'واجهة إنشاء الحساب والموافقة غير موجودة');
   // دور مسموم من التسجيل الذاتي لا يُخزَّن ولا يُسقط السيرفر ولا يُرقّي لأدمن
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'evil1', name: 'مهاجم', role: '__proto__', password: 'evil1234' }) });
+    email: 'evil1@test.local', name: 'مهاجم', role: '__proto__', password: 'evil1234' }) });
   assert.strictEqual(r.body.ok, true);
-  const evilRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.username === 'evil1');
+  const evilRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.email === 'evil1@test.local');
   assert.strictEqual(evilRow.role, 'reception', 'الدور المسموم خُزّن كما هو');
   r = await call('/api/hospital/users/' + evilRow.id + '/approve', { method: 'POST', body: '{}' }, adminToken);
   assert.strictEqual(r.body.user.role, 'reception', 'الموافقة الافتراضية رقّت لأدمن أو دور مسموم');
-  const evil = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'evil1', password: 'evil1234' }) })).body;
+  const evil = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'evil1@test.local', password: 'evil1234' }) })).body;
   r = await call('/api/hospital/op', { method: 'POST', body: JSON.stringify({ opId: randomUUID(), collection: 'patients', action: 'upsert', item: { id: 'pat-evil', name: 'س' } }) }, evil.token);
   assert.strictEqual(r.body.ok, true, 'كتابة الاستقبال بعد الموافقة فشلت أو أسقطت السيرفر');
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'evil2', name: 'س', role: 'constructor', password: 'evil1234' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'evil2@test.local', name: 'س', role: 'constructor', password: 'evil1234' }) }, adminToken);
   assert.strictEqual(r.status, 400, 'دور مسموم قُبل في الإضافة اليدوية');
 
   // إشعار عام من الأدمن يصل كل مستخدم فورًا ويُحفظ في السجل، وغير الأدمن ممنوع
@@ -289,7 +289,7 @@ async function main() {
   // حد محاولات الدخول
   let lastStatus = 0;
   for (let i = 0; i < 9; i++) {
-    r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'ratelimit-user', password: 'wrong-' + i }) });
+    r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'ratelimit-user@test.local', password: 'wrong-' + i }) });
     lastStatus = r.status;
   }
   assert.strictEqual(lastStatus, 429, 'لا حد لمحاولات الدخول');
@@ -297,7 +297,11 @@ async function main() {
   let raw = await fetch(base + '/api/info');
   assert.strictEqual(raw.status, 401, '/api/info مكشوف دون دخول');
   raw = await fetch(base + '/api/info', { headers: { Authorization: 'Bearer ' + adminToken } });
-  assert.strictEqual(raw.status, 200, '/api/info لا يعمل بعد الدخول');
+  assert.strictEqual(raw.status, 200, '/api/info لا يعمل للأدمن');
+  raw = await fetch(base + '/api/info', { headers: { Authorization: 'Bearer ' + doc.token } });
+  assert.strictEqual(raw.status, 403, 'ربط الأجهزة ظاهر لغير الأدمن');
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'doctor1', password: 'doctor456' }) });
+  assert.strictEqual(r.status, 401, 'الدخول باسم مستخدم ما زال يعمل');
   raw = await fetch(base + '/hospital.html');
   assert.strictEqual(raw.headers.get('x-frame-options'), 'DENY', 'ترويسة منع التأطير غائبة');
   assert(!raw.headers.get('x-powered-by'), 'X-Powered-By ما زال ظاهرًا');
@@ -305,7 +309,7 @@ async function main() {
   raw = await fetch(base + '/socket.io/?EIO=4&transport=polling', { headers: { Origin: 'https://evil.example' } });
   assert(raw.headers.get('access-control-allow-origin') !== 'https://evil.example', 'CORS يعكس أي أصل');
   // ملف صفر بايت: يُرسل ويُنزَّل
-  const deskRow2 = (await call("/api/hospital/messages/users", {}, doc.token)).body.users.find(u => u.username === 'desk1');
+  const deskRow2 = (await call("/api/hospital/messages/users", {}, doc.token)).body.users.find(u => u.email === 'desk1@test.local');
   r = await call('/api/hospital/messages/upload/start', { method: 'POST', body: JSON.stringify({ toId: deskRow.id, fileName: 'فارغ.txt', fileType: 'text/plain', fileSize: 0, totalChunks: 1 }) }, doc.token);
   assert.strictEqual(r.body.ok, true, 'بدء إرسال ملف فارغ فشل');
   const emptyUp = r.body.uploadId;
@@ -317,9 +321,9 @@ async function main() {
   assert.strictEqual(raw.status, 200, 'تنزيل الملف الفارغ فشل');
   assert.strictEqual((await raw.arrayBuffer()).byteLength, 0);
   // active:0 يعطّل ويقطع الجلسة فعلًا
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'temp1', name: 'مؤقت', role: 'nurse', password: 'temp1234' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'temp1@test.local', name: 'مؤقت', role: 'nurse', password: 'temp1234' }) }, adminToken);
   const tempRow = r.body.user;
-  const temp = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'temp1', password: 'temp1234' }) })).body;
+  const temp = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'temp1@test.local', password: 'temp1234' }) })).body;
   await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'temp1234', next: 'temp5678' }) }, temp.token);
   r = await call('/api/hospital/users/' + tempRow.id, { method: 'PUT', body: JSON.stringify({ active: 0 }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
@@ -328,11 +332,11 @@ async function main() {
   // إعادة تعيين الأدمن تفرض تغيير كلمة المرور
   r = await call('/api/hospital/users/' + tempRow.id, { method: 'PUT', body: JSON.stringify({ active: true, password: 'reset1234' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
-  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'temp1', password: 'reset1234' }) });
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'temp1@test.local', password: 'reset1234' }) });
   assert.strictEqual(r.body.user.mustChange, true, 'إعادة تعيين الأدمن لا تفرض تغيير كلمة المرور');
   // تغيير كلمة المرور يلغي الجلسات الأخرى
-  const docA = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor456' }) })).body;
-  const docB = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor456' }) })).body;
+  const docA = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', password: 'doctor456' }) })).body;
+  const docB = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'doctor1@test.local', password: 'doctor456' }) })).body;
   r = await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'doctor456', next: 'doctor789' }) }, docA.token);
   assert.strictEqual(r.body.ok, true);
   r = await call('/api/hospital/me', {}, docB.token);
@@ -346,7 +350,7 @@ async function main() {
   const hop = async (token, collection, action, item, itemId) =>
     call('/api/hospital/op', { method: 'POST', body: JSON.stringify({ opId: randomUUID(), collection, action, item, itemId }) }, token);
   // محاسب: يرى الفواتير ولا يرى الزيارات/التشخيصات، وحقول المريض الحساسة محجوبة
-  const acc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'rej1', password: 'rej99999' }) })).body;
+  const acc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'rej1@test.local', password: 'rej99999' }) })).body;
   assert(acc.token && acc.user.role === 'accountant');
   assert(acc.read.includes('invoices') && !acc.read.includes('visits'), 'صلاحيات قراءة المحاسب خاطئة');
   r = await call('/api/hospital/state', {}, acc.token);
@@ -355,9 +359,9 @@ async function main() {
   r = await call('/api/hospital/state', {}, desk.token);
   assert.strictEqual(r.body.state.invoices.length, 0, 'الاستقبال قرأ الفواتير');
   // صرف الوصفة ينقص المخزون، للصيدلي فقط، والمنتهي لا يُصرف
-  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'pharm1', name: 'صيدلي اختبار', role: 'pharmacist', password: 'pharm123' }) }, adminToken);
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ email: 'pharm1@test.local', name: 'صيدلي اختبار', role: 'pharmacist', password: 'pharm123' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
-  const pharm = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'pharm1', password: 'pharm123' }) })).body;
+  const pharm = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'pharm1@test.local', password: 'pharm123' }) })).body;
   await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'pharm123', next: 'pharm456' }) }, pharm.token);
   let med = (await call('/api/hospital/state', {}, adminToken)).body.state.medicines.find(m => m.id === 'med-1');
   const qtyBefore = Number(med.qty);
@@ -429,29 +433,29 @@ async function main() {
   /* ===== قائمة الأطباء: كل طبيب مسجل يظهر تلقائيًا ===== */
   const doctorsOf = async () => (await call('/api/hospital/state', {}, adminToken)).body.state.doctors;
   let docs = await doctorsOf();
-  const regDoc = docs.find(d => d.username === 'doctor1');
+  const regDoc = docs.find(d => d.email === 'doctor1@test.local');
   assert(regDoc && regDoc.registered && regDoc.name === 'د. اختبار محدث' && regDoc.specialty === 'باطنية', 'الطبيب المضاف يدويًا كحساب لا يظهر في قائمة الأطباء');
-  assert.strictEqual(docs.filter(d => d.username === 'doctor1').length, 1, 'الطبيب المسجل مكرر في القائمة');
+  assert.strictEqual(docs.filter(d => d.email === 'doctor1@test.local').length, 1, 'الطبيب المسجل مكرر في القائمة');
   // تسجيل ذاتي كطبيب: معلّق لا يظهر، وبعد موافقة الأدمن يظهر فورًا
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
-    username: 'docreg1', name: 'د. مسجل ذاتيًا', role: 'doctor', password: 'docreg123',
+    email: 'docreg1@test.local', name: 'د. مسجل ذاتيًا', role: 'doctor', password: 'docreg123',
     specialty: 'عظام', callPhone: '+249955500011' }) });
   assert.strictEqual(r.body.ok, true, 'تسجيل الطبيب الذاتي فشل');
   docs = await doctorsOf();
-  assert(!docs.some(d => d.username === 'docreg1'), 'طبيب معلّق ظهر قبل موافقة الأدمن');
-  const docRegRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.username === 'docreg1');
+  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'طبيب معلّق ظهر قبل موافقة الأدمن');
+  const docRegRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.email === 'docreg1@test.local');
   r = await call('/api/hospital/users/' + docRegRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
   assert.strictEqual(r.body.ok, true, 'موافقة الطبيب فشلت');
   docs = await doctorsOf();
-  const approvedDoc = docs.find(d => d.username === 'docreg1');
+  const approvedDoc = docs.find(d => d.email === 'docreg1@test.local');
   assert(approvedDoc && approvedDoc.specialty === 'عظام' && approvedDoc.phone === '+249955500011',
     'الطبيب المعتمد لا يظهر في قائمة الأطباء بتخصصه وهاتفه');
   // تعديل بروفايل الطبيب ينعكس في القائمة
-  const docReg = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'docreg1', password: 'docreg123' }) })).body;
+  const docReg = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'docreg1@test.local', password: 'docreg123' }) })).body;
   r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({ specialty: 'عظام ومفاصل' }) }, docReg.token);
   assert.strictEqual(r.body.ok, true, 'تعديل بروفايل الطبيب فشل');
   docs = await doctorsOf();
-  assert.strictEqual(docs.find(d => d.username === 'docreg1').specialty, 'عظام ومفاصل', 'تخصص البروفايل لم ينعكس في قائمة الأطباء');
+  assert.strictEqual(docs.find(d => d.email === 'docreg1@test.local').specialty, 'عظام ومفاصل', 'تخصص البروفايل لم ينعكس في قائمة الأطباء');
   // حذف طبيب مسجل من القائمة مرفوض، وإضافة يدوية مكررة مرفوضة
   r = await hop(adminToken, 'doctors', 'delete', undefined, approvedDoc.id);
   assert.strictEqual(r.body.ok, false, 'حُذف طبيب مسجل من قائمة الأطباء');
@@ -461,15 +465,15 @@ async function main() {
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'nurse' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(!docs.some(d => d.username === 'docreg1'), 'بقي في قائمة الأطباء بعد تغيير دوره لممرض');
+  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'بقي في قائمة الأطباء بعد تغيير دوره لممرض');
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(docs.some(d => d.username === 'docreg1'), 'لم يعد لقائمة الأطباء بعد إعادته طبيبًا');
+  assert(docs.some(d => d.email === 'docreg1@test.local'), 'لم يعد لقائمة الأطباء بعد إعادته طبيبًا');
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'DELETE' }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(!docs.some(d => d.username === 'docreg1'), 'بقي في قائمة الأطباء بعد حذف حسابه');
+  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'بقي في قائمة الأطباء بعد حذف حسابه');
   // أيقونة كلمة السر رسمية: عين وخط SVG فقط، لا قرد ولا إيموجي عين
   assert(!page.includes('🙈') && !page.includes('👁'), 'أيقونة القرد/العين الإيموجي ما زالت في الواجهة');
   assert(page.includes('eyeSVG') && page.includes('<line x1="4" y1="4" x2="20" y2="20"/>'),

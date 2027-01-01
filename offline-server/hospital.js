@@ -42,7 +42,10 @@ const canWrite = (role, col) => Array.isArray(WRITE[role]) && WRITE[role].includ
 
 /* كلمة الأدمن الأولى: من متغير بيئة إن ضُبط، وإلا عشوائية تُطبع مرة واحدة
    في كونسول السيرفر عند أول تشغيل — لا كلمة معروفة منشورة في الكود */
-const DEFAULT_ADMIN = { username: 'admin', password: process.env.HOSPITAL_ADMIN_PASSWORD || null, name: 'مدير مستشفى الزهراء' };
+const DEFAULT_ADMIN = { email: (process.env.HOSPITAL_ADMIN_EMAIL || 'admin@alzahraa.local').trim().toLowerCase(), password: process.env.HOSPITAL_ADMIN_PASSWORD || null, name: 'مدير مستشفى الزهراء' };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const normEmail = v => String(v || '').trim().toLowerCase();
+const validEmail = v => typeof v === 'string' && v.length <= 254 && EMAIL_RE.test(v);
 const MIN_PASSWORD = 8;
 const SESSION_DAYS = 7;
 const tokenHash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
@@ -76,6 +79,25 @@ function initHospital(app, io, db) {
   for (const col of ['specialty','whatsapp','call_phone'])
     try { db.exec(`ALTER TABLE h_users ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`); } catch {}
   try { db.exec("ALTER TABLE h_users ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'"); } catch {}
+  try { db.exec("ALTER TABLE h_users ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch {}
+  /* ترحيل آمن لاسم المستخدم -> الإيميل: الحسابات الحالية بلا إيميل تأخذ
+     إيميلًا محليًا من اسمها القديم (admin -> admin@alzahraa.local) حتى لا
+     يُقفل صاحبها، ويغيّره لاحقًا من بروفايله. كلمات المرور لا تتغير. */
+  {
+    const rows = db.prepare('SELECT id, username, email FROM h_users').all();
+    const taken = new Set(rows.map(r => normEmail(r.email)).filter(Boolean));
+    const setEmail = db.prepare('UPDATE h_users SET email=? WHERE id=?');
+    for (const r of rows) {
+      let em = normEmail(r.email);
+      if (em && validEmail(em)) { if (em !== r.email) setEmail.run(em, r.id); continue; }
+      const baseName = String(r.username || 'user').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'user';
+      em = validEmail(String(r.username || '').trim().toLowerCase()) ? String(r.username).trim().toLowerCase() : baseName + '@alzahraa.local';
+      let n = 2; const root = em;
+      while (taken.has(em)) em = root.replace('@', '+' + (n++) + '@');
+      taken.add(em); setEmail.run(em, r.id);
+    }
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS h_users_email_unique ON h_users(email) WHERE email <> ''");
+  }
   db.exec("CREATE TABLE IF NOT EXISTS h_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')");
   db.exec(`CREATE TABLE IF NOT EXISTS h_announcements (id TEXT PRIMARY KEY, from_id TEXT NOT NULL,
     from_name TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
@@ -89,14 +111,15 @@ function initHospital(app, io, db) {
   CREATE TABLE IF NOT EXISTS h_upload_chunks (upload_id TEXT NOT NULL, idx INTEGER NOT NULL,
     data TEXT NOT NULL, PRIMARY KEY (upload_id, idx))`);
   const q = {
-    userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
+    userByEmail: db.prepare('SELECT * FROM h_users WHERE email = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
-    allUsers: db.prepare('SELECT id, username, name, role, active, status, avatar, specialty, whatsapp, call_phone, created_at FROM h_users ORDER BY created_at'),
+    allUsers: db.prepare('SELECT id, email, name, role, active, status, avatar, specialty, whatsapp, call_phone, created_at FROM h_users ORDER BY created_at'),
     setAvatar: db.prepare('UPDATE h_users SET avatar=? WHERE id=?'),
+    setEmail: db.prepare('UPDATE h_users SET email=?, username=? WHERE id=?'),
     setProfile: db.prepare('UPDATE h_users SET name=?, specialty=?, whatsapp=?, call_phone=? WHERE id=?'),
     getSetting: db.prepare('SELECT value FROM h_settings WHERE key=?'),
     setSetting: db.prepare('INSERT INTO h_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
-    insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'),
+    insertUser: db.prepare('INSERT INTO h_users (id, username, email, name, role, salt, hash, active, must_change, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)'),
     pendingCount: db.prepare("SELECT COUNT(*) AS n FROM h_users WHERE status='pending'"),
     adminIds: db.prepare("SELECT id FROM h_users WHERE role='admin' AND active=1 AND status='approved'"),
     setStatus: db.prepare('UPDATE h_users SET status=?, active=?, role=?, must_change=? WHERE id=?'),
@@ -138,24 +161,24 @@ function initHospital(app, io, db) {
     deleteUpload: db.prepare('DELETE FROM h_uploads WHERE id=?'),
     deleteUploadChunks: db.prepare('DELETE FROM h_upload_chunks WHERE upload_id=?'),
     messageById: db.prepare('SELECT * FROM h_messages WHERE id=?'),
-    messageUsers: db.prepare("SELECT id, username, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
+    messageUsers: db.prepare("SELECT id, email, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
   };
 
   if (q.countUsers.get().n === 0) {
     const firstPassword = DEFAULT_ADMIN.password || crypto.randomBytes(9).toString('base64url');
     const { salt, hash } = hashPassword(firstPassword);
-    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.username, DEFAULT_ADMIN.name, 'admin', salt, hash, 1, 1, 'approved', new Date().toISOString());
+    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.email, DEFAULT_ADMIN.email, DEFAULT_ADMIN.name, 'admin', salt, hash, 1, 1, 'approved', new Date().toISOString());
     console.log('🏥 مستشفى الزهراء: أُنشئ حساب الأدمن الأول.');
-    console.log('🔐 اسم المستخدم: admin');
+    console.log('🔐 إيميل الأدمن: ' + DEFAULT_ADMIN.email);
     if (DEFAULT_ADMIN.password) console.log('🔐 كلمة المرور الأولى من متغير البيئة HOSPITAL_ADMIN_PASSWORD.');
     else console.log('🔐 كلمة المرور الأولى (تظهر مرة واحدة هنا فقط): ' + firstPassword);
     console.log('🔐 سجّل الدخول بها فورًا وغيّرها — النظام يجبرك على تغييرها عند أول دخول.');
   }
   seedIfEmpty(db, q);
 
-  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, status: u.status || 'approved', mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
+  const pub = u => u && ({ id: u.id, email: u.email || '', name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, status: u.status || 'approved', mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
   const pubProfile = u => { const p = pub(u); if (p) { delete p.status; delete p.mustChange; } return p; };
-  const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? user.username : null, action, detail || ''); } catch {} };
+  const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? (user.email || user.username) : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
     if (!token || typeof token !== 'string') return null;
@@ -192,7 +215,7 @@ function initHospital(app, io, db) {
   };
   const prevOf = (col, id) => { const r = q.entity.get(col, id); if (!r || r.deleted) return null; try { return JSON.parse(r.data); } catch { return null; } };
   const saveEntity = (col, item, now, user) => {
-    const it = { ...item, updatedAt: now, updatedBy: user.username };
+    const it = { ...item, updatedAt: now, updatedBy: user.email || user.username };
     q.upsertEntity.run(col, it.id, JSON.stringify(it), now);
     return it;
   };
@@ -239,7 +262,7 @@ function initHospital(app, io, db) {
       const item = {
         ...(prev || {}),
         id: prev ? prev.id : 'user-' + u.id,
-        userId: u.id, username: u.username, registered: true, adoptedManual,
+        userId: u.id, email: u.email || '', registered: true, adoptedManual,
         name: u.name,
         specialty: u.specialty || (prev && prev.specialty) || '',
         department: (prev && prev.department) || '',
@@ -256,8 +279,8 @@ function initHospital(app, io, db) {
       if (prev.adoptedManual) {
         /* كان سجلًا يدويًا قبل ربطه بالحساب: يعود يدويًا ولا يختفي */
         const item = { ...prev };
-        delete item.userId; delete item.username; delete item.registered; delete item.adoptedManual;
-        const saved = saveEntity('doctors', item, now, actor || { username: 'system', name: 'النظام' });
+        delete item.userId; delete item.username; delete item.email; delete item.registered; delete item.adoptedManual;
+        const saved = saveEntity('doctors', item, now, actor || { email: 'system', name: 'النظام' });
         broadcastChanged('doctors', { collection: 'doctors', action: 'upsert', item: saved, by: (actor && actor.name) || 'النظام', at: now });
         return saved;
       }
@@ -301,14 +324,14 @@ function initHospital(app, io, db) {
             item = { ...prev, department: item.department !== undefined ? item.department : (prev.department || ''),
               status: item.status !== undefined ? item.status : (prev.status || 'متاح') };
           } else {
-            delete item.userId; delete item.username; delete item.registered; delete item.adoptedManual;
+            delete item.userId; delete item.username; delete item.email; delete item.registered; delete item.adoptedManual;
             const clash = q.allUsers.all().find(x => x.role === 'doctor' && x.active &&
               (x.status || 'approved') === 'approved' && normName(x.name) === normName(item.name));
             if (clash && doctorEntities().some(d => d.userId === clash.id && d.id !== item.id)) {
               db.exec('ROLLBACK');
               return { ok: false, error: 'هذا الطبيب مسجل في النظام ويظهر في قائمة الأطباء تلقائيًا — لا حاجة لإضافته يدويًا' };
             }
-            if (clash) { item.userId = clash.id; item.username = clash.username; item.registered = true; item.adoptedManual = true; }
+            if (clash) { item.userId = clash.id; item.email = clash.email || ''; item.registered = true; item.adoptedManual = true; }
           }
         }
         /* صلاحيات على مستوى الحقل والانتقال */
@@ -551,40 +574,41 @@ function initHospital(app, io, db) {
     const regKey = attemptKey(req, 'register');
     if (tooManyAttempts(regKey, 20)) return res.status(429).json({ ok: false, error: 'طلبات كثيرة من هذا الجهاز — انتظر دقائق ثم حاول' });
     noteAttempt(regKey);
-    const { username, name, password, role } = req.body || {};
+    const { email, name, password, role } = req.body || {};
     const prof = profileOf(req.body || {});
-    const un = String(username || '').trim().toLowerCase();
-    if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
+    const em = normEmail(email);
+    if (!validEmail(em)) return res.status(400).json({ ok: false, error: 'اكتب إيميلًا صحيحًا — الدخول بالإيميل فقط' });
     if (!prof.name) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
     if (!password || String(password).length < MIN_PASSWORD) return res.status(400).json({ ok: false, error: `كلمة المرور ${MIN_PASSWORD} أحرف على الأقل` });
     const reqRole = validRole(role) && role !== 'admin' ? role : 'reception';
     if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
-    const existing = q.userByName.get(un);
+    const existing = q.userByEmail.get(em);
     if (existing && existing.status !== 'rejected')
-      return res.status(409).json({ ok: false, error: 'اسم المستخدم غير متاح أو طلبك قيد مراجعة الأدمن' });
+      return res.status(409).json({ ok: false, error: 'هذا الإيميل مسجل من قبل أو طلبك قيد مراجعة الأدمن' });
     if (q.pendingCount.get().n >= 200) return res.status(429).json({ ok: false, error: 'طلبات الانضمام المعلّقة كثيرة — راجع الأدمن' });
     const { salt, hash } = hashPassword(password);
     let id;
     if (existing) { id = existing.id; q.reapply.run(prof.name, reqRole, salt, hash, new Date().toISOString(), id); }
-    else { id = crypto.randomUUID(); q.insertUser.run(id, un, prof.name, reqRole, salt, hash, 0, 0, 'pending', new Date().toISOString()); }
+    else { id = crypto.randomUUID(); q.insertUser.run(id, em, em, prof.name, reqRole, salt, hash, 0, 0, 'pending', new Date().toISOString()); }
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
     const user = pub(q.userById.get(id));
-    audit(user, 'users.register', `${un} (${ROLES[reqRole]})`);
+    audit(user, 'users.register', `${em} (${ROLES[reqRole]})`);
     const payload = { user, pendingCount: q.pendingCount.get().n };
     for (const a of q.adminIds.all()) broadcastTo(a.id, 'h:registration', payload);
-    res.json({ ok: true, pending: true, message: 'تم إرسال طلبك — حسابك بانتظار موافقة الأدمن، وستدخل بعد الموافقة بنفس اسم المستخدم وكلمة المرور' });
+    res.json({ ok: true, pending: true, message: 'تم إرسال طلبك — حسابك بانتظار موافقة الأدمن، وستدخل بعد الموافقة بنفس الإيميل وكلمة المرور' });
   });
   app.post(base + '/login', (req, res) => {
-    const { username, password } = req.body || {};
-    const key = attemptKey(req, username);
+    const { email, password } = req.body || {};
+    const em = normEmail(email);
+    const key = attemptKey(req, em);
     if (tooManyAttempts(key, 8)) return res.status(429).json({ ok: false, error: 'محاولات دخول كثيرة — انتظر 5 دقائق ثم حاول' });
-    const u = typeof username === 'string' ? q.userByName.get(username.trim().toLowerCase()) : null;
+    const u = validEmail(em) ? q.userByEmail.get(em) : null;
     const passOk = u ? verifyPassword(password || '', u.salt, u.hash)
                      : (verifyPassword(password || '', DUMMY.salt, DUMMY.hash), false);
     if (!u || !passOk) {
       noteAttempt(key);
-      audit(u || { username: String(username || '').slice(0, 32) }, 'login.fail', req.ip || '');
-      return res.status(401).json({ ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
+      audit(u || { email: em.slice(0, 64) }, 'login.fail', req.ip || '');
+      return res.status(401).json({ ok: false, error: 'الإيميل أو كلمة المرور غير صحيحة' });
     }
     clearAttempts(key);
     if ((u.status || 'approved') === 'pending')
@@ -616,11 +640,18 @@ function initHospital(app, io, db) {
       return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح — اكتبه بالأرقام مع مفتاح الدولة إن أمكن' });
     const avatar = (req.body || {}).avatar;
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
+    const newEmail = (req.body || {}).email === undefined ? null : normEmail((req.body || {}).email);
+    if (newEmail !== null && newEmail !== normEmail(req.hUser.email)) {
+      if (!validEmail(newEmail)) return res.status(400).json({ ok: false, error: 'اكتب إيميلًا صحيحًا' });
+      const clash = q.userByEmail.get(newEmail);
+      if (clash && clash.id !== req.hUser.id) return res.status(409).json({ ok: false, error: 'هذا الإيميل مستخدم في حساب آخر' });
+      q.setEmail.run(newEmail, newEmail, req.hUser.id);
+    }
     q.setProfile.run(p.name, p.specialty, p.whatsapp, p.callPhone, req.hUser.id);
     if (avatar !== undefined) q.setAvatar.run(avatar, req.hUser.id);
     const user = pub(q.userById.get(req.hUser.id));
     syncDoctor(req.hUser.id, req.hUser);
-    audit(req.hUser, 'profile.update', user.username);
+    audit(req.hUser, 'profile.update', user.email);
     broadcast('h:profile', { userId: user.id, ...pubProfile(q.userById.get(user.id)) });
     broadcastUsers(user.name);
     res.json({ ok: true, user });
@@ -639,23 +670,23 @@ function initHospital(app, io, db) {
   app.get(base + '/users', needAuth, needAdmin, (req, res) =>
     res.json({ ok: true, users: q.allUsers.all().map(pub), roles: ROLES, pendingCount: q.pendingCount.get().n }));
   app.post(base + '/users', needAuth, needAdmin, (req, res) => {
-    const { username, name, role, password, avatar } = req.body || {};
+    const { email, name, role, password, avatar } = req.body || {};
     const prof = profileOf(req.body || {});
-    const un = String(username || '').trim().toLowerCase();
-    if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
+    const em = normEmail(email);
+    if (!validEmail(em)) return res.status(400).json({ ok: false, error: 'اكتب إيميلًا صحيحًا — الدخول بالإيميل فقط' });
     if (!name || !String(name).trim()) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
     if (!validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (!password || String(password).length < MIN_PASSWORD) return res.status(400).json({ ok: false, error: `كلمة المرور ${MIN_PASSWORD} أحرف على الأقل` });
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
-    if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
+    if (q.userByEmail.get(em)) return res.status(409).json({ ok: false, error: 'هذا الإيميل مسجل من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
-    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, 1, 'approved', new Date().toISOString());
+    q.insertUser.run(id, em, em, String(name).trim(), role, salt, hash, 1, 1, 'approved', new Date().toISOString());
     if (avatar) q.setAvatar.run(avatar, id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
     syncDoctor(id, req.hUser);
-    audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
+    audit(req.hUser, 'users.create', `${em} (${ROLES[role]})`);
     broadcastUsers(req.hUser.name);
     broadcast('h:profile', { userId: id, ...pubProfile(q.userById.get(id)) });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
@@ -663,7 +694,7 @@ function initHospital(app, io, db) {
   app.put(base + '/users/:id', needAuth, needAdmin, (req, res) => {
     const u = q.userById.get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
-    const { name, role, password, avatar } = req.body || {};
+    const { name, role, password, avatar, email } = req.body || {};
     const active = (req.body || {}).active === undefined ? undefined : !!(req.body || {}).active;
     const prof = profileOf(req.body || {}, u);
     if (role && !validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
@@ -675,6 +706,13 @@ function initHospital(app, io, db) {
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     if (!prof.name) return res.status(400).json({ ok: false, error: 'الاسم مطلوب' });
     if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
+    if (email !== undefined && normEmail(email) !== normEmail(u.email)) {
+      const em = normEmail(email);
+      if (!validEmail(em)) return res.status(400).json({ ok: false, error: 'اكتب إيميلًا صحيحًا' });
+      const clash = q.userByEmail.get(em);
+      if (clash && clash.id !== u.id) return res.status(409).json({ ok: false, error: 'هذا الإيميل مستخدم في حساب آخر' });
+      q.setEmail.run(em, em, u.id);
+    }
     q.updateUser.run(name ? String(name).trim() : u.name, role || u.role,
       active === undefined ? u.active : (active ? 1 : 0), u.id);
     if (password) {
@@ -687,7 +725,7 @@ function initHospital(app, io, db) {
     if (avatar !== undefined) q.setAvatar.run(avatar, u.id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, u.id);
     syncDoctor(u.id, req.hUser);
-    audit(req.hUser, 'users.update', u.username);
+    audit(req.hUser, 'users.update', u.email);
     broadcastUsers(req.hUser.name);
     broadcast('h:profile', { userId: u.id, ...pubProfile(q.userById.get(u.id)) });
     res.json({ ok: true, user: pub(q.userById.get(u.id)) });
@@ -701,7 +739,7 @@ function initHospital(app, io, db) {
     if (!validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     q.setStatus.run('approved', 1, role, 0, u.id);
     syncDoctor(u.id, req.hUser);
-    audit(req.hUser, 'users.approve', `${u.username} (${ROLES[role]})`);
+    audit(req.hUser, 'users.approve', `${u.email} (${ROLES[role]})`);
     const user = pub(q.userById.get(u.id));
     broadcastUsers(req.hUser.name);
     broadcast('h:profile', { userId: u.id, ...pubProfile(q.userById.get(u.id)) });
@@ -714,7 +752,7 @@ function initHospital(app, io, db) {
     q.setStatus.run('rejected', 0, u.role, 0, u.id);
     syncDoctor(u.id, req.hUser);
     q.deleteUserSessions.run(u.id); kickUser(u.id);
-    audit(req.hUser, 'users.reject', u.username);
+    audit(req.hUser, 'users.reject', u.email);
     broadcastUsers(req.hUser.name);
     res.json({ ok: true, pendingCount: q.pendingCount.get().n });
   });
@@ -726,7 +764,7 @@ function initHospital(app, io, db) {
     kickUser(u.id);
     q.deleteUser.run(u.id);
     syncDoctor(u.id, req.hUser);
-    audit(req.hUser, 'users.delete', u.username);
+    audit(req.hUser, 'users.delete', u.email);
     broadcastUsers(req.hUser.name);
     res.json({ ok: true });
   });
@@ -752,7 +790,7 @@ function initHospital(app, io, db) {
       created_at: new Date().toISOString(), read_at: null };
     q.insertMessage.run(msg.id, msg.from_id, msg.to_id, msg.body, msg.file_name,
       msg.file_type, msg.file_size, msg.file_data, msg.created_at);
-    audit(req.hUser, 'message.send', to.username + (fileName ? ' + ' + fileName : ''));
+    audit(req.hUser, 'message.send', to.email + (fileName ? ' + ' + fileName : ''));
     const payload = { ...pubMessage(msg), fromName: req.hUser.name };
     if (broadcastNow) {
       broadcastTo(to.id, 'h:message', payload);
@@ -765,7 +803,7 @@ function initHospital(app, io, db) {
     for (const r of q.unread.all(req.hUser.id)) unread[r.from_id] = r.n;
     res.json({ ok: true, users: q.messageUsers.all()
       .filter(u => u.id !== req.hUser.id)
-      .map(u => ({ id: u.id, username: u.username, name: u.name, role: u.role,
+      .map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role,
         roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0 })) });
   });
   app.get(base + '/messages', needAuth, (req, res) => {
@@ -915,7 +953,7 @@ function initHospital(app, io, db) {
 
   app.post(base + '/change-password', needAuth, (req, res) => {
     const { current, next } = req.body || {};
-    const key = attemptKey(req, 'chpw:' + req.hUser.username);
+    const key = attemptKey(req, 'chpw:' + req.hUser.email);
     if (tooManyAttempts(key, 8)) return res.status(429).json({ ok: false, error: 'محاولات كثيرة — انتظر 5 دقائق ثم حاول' });
     if (!verifyPassword(current || '', req.hUser.salt, req.hUser.hash)) {
       noteAttempt(key);

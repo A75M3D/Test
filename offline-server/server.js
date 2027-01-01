@@ -137,9 +137,9 @@ function hospitalAuthed(req) {
   if (!token) return false;
   try {
     const th = crypto.createHash('sha256').update(token).digest('hex');
-    const row = db.prepare(`SELECT u.active, u.status, u.must_change, s.created_at FROM h_sessions s JOIN h_users u ON u.id = s.user_id WHERE s.token = ?`).get(th);
+    const row = db.prepare(`SELECT u.active, u.status, u.must_change, u.role, s.created_at FROM h_sessions s JOIN h_users u ON u.id = s.user_id WHERE s.token = ?`).get(th);
     return !!row && !!row.active && (row.status || 'approved') === 'approved' && /* must_change يفرضه needAuth داخل المستشفى */
-      Date.now() - Date.parse(row.created_at) <= 7 * 864e5;
+      Date.now() - Date.parse(row.created_at) <= 7 * 864e5 ? row : false;
   } catch { return false; }
 }
 app.use('/api/hospital', (req, res, next) => {
@@ -162,7 +162,9 @@ app.use(express.static(path.join(__dirname, 'public'),{etag:false,lastModified:f
 app.get('/health', (req, res) => res.json({ ok: true }));
 app.get('/api/state', (req, res) => res.json(state()));
 app.get('/api/info', (req, res) => {
-  if (!hospitalAuthed(req)) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
+  const auth = hospitalAuthed(req);
+  if (!auth) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
+  if (auth.role !== 'admin') return res.status(403).json({ ok: false, error: 'قسم ربط الأجهزة لمدير النظام فقط' });
   res.json(serverInfo());
 });
 app.post('/api/op', (req, res) => {
