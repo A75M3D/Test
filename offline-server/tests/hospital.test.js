@@ -413,6 +413,8 @@ async function main() {
   r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-3', patientName: 'بلا سرير', status: 'منوم' });
   assert.strictEqual(r.body.ok, false, 'تنويم بلا سرير قُبل');
   r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-1', patientName: 'منوم أ', bed: 'سرير 101-أ', status: 'خرج' });
+  assert.strictEqual(r.body.ok, false, 'الاستقبال أخرج منومًا — قرار سريري');
+  r = await hop(adminToken, 'admissions', 'upsert', { id: 'adm-1', patientName: 'منوم أ', bed: 'سرير 101-أ', status: 'خرج' });
   assert.strictEqual(r.body.ok, true);
   bed = (await call('/api/hospital/state', {}, adminToken)).body.state.beds.find(b => b.id === 'bed-1');
   assert.strictEqual(bed.status, 'شاغر', 'السرير لم يتحرر عند الخروج');

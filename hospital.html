@@ -1154,7 +1154,7 @@ $('#loginForm').addEventListener('submit',async e=>{
    else if(cand&&(cand.status||'approved')==='rejected'){showLoginErr(L('طلب انضمامك رفضه الأدمن — راجعه أو أنشئ حسابًا من جديد','Your join request was rejected by the admin'));}
    else if(cand&&!cand.active){showLoginErr(L('حسابك معطَّل — راجع الأدمن','Your account is disabled — see the admin'));}
    const u=cand&&cand.active&&(cand.status||'approved')==='approved'?cand:null;
-   if(u){me={id:u.id,email:u.email,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions','pharmacyTxns'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);readCols=READ_LOCAL[u.role]||[];localMode=true;state=normState(localDB.data);syncLocalDoctors();await loginSuccess();await enterApp();}
+   if(u){me={id:u.id,email:u.email,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions','pharmacyTxns'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);readCols=READ_LOCAL[u.role]||[];localMode=true;state=normState(JSON.parse(JSON.stringify(localDB.data||{})));COLS.forEach(c=>{if(u.role!=='admin'&&!readCols.includes(c))state[c]=[];});syncLocalDoctors();await loginSuccess();await enterApp();}
    else if(!cand)showLoginErr(L('الإيميل أو كلمة المرور غير صحيحة','Wrong email or password'));
   }else showLoginErr(err.message);
  }finally{btn.disabled=false;btn.textContent=L('تسجيل الدخول','Sign in');}
@@ -1434,7 +1434,8 @@ function localLink(op){
  return {ok:true,item};
 }
 async function sendOp(op){
- if(localMode){const r=localLink(op);if(r.ok){buildNav();render();}return r;}
+ if(localMode){if(op.action==='upsert'&&!canWrite(op.collection))return {ok:false,error:L('دورك لا يكتب في هذا القسم','Your role cannot write in this section')};
+  const r=localLink(op);if(r.ok){buildNav();render();}return r;}
  if(socket&&socket.connected){
   const r=await new Promise(res=>{const t=setTimeout(()=>res(null),15000);
    socket.emit('h:op',op,ack=>{clearTimeout(t);res(ack||{ok:false,error:'لا رد من السيرفر'});});});
@@ -1608,7 +1609,7 @@ function renderModule(col){
  <div class="toolbar">
   <input class="field" id="q" placeholder="${L('ابحث في','Search in')} ${mTitle(col)}…" value="${esc(searchQ)}">
   <select class="field" id="flt"><option value="">${L('كل الحالات','All statuses')}</option>${statusOpts.map(s=>`<option value="${esc(s)}" ${s===filterQ?'selected':''}>${esc(vLabel(s))}</option>`).join('')}</select>
-  ${canWrite(col)?`<button class="btn btn-gold add-btn" onclick="${col==='pharmacyTxns'?"openPharmacyTxn('بيع للمريض')":`editItem('${col}')`}">${icon('plus','sm')} ${col==='medicines'?L('إضافة دواء','Add medicine'):L('إضافة','Add')}</button>`:`<span class="pill a">${L('دورك للعرض فقط هنا','View only for your role')}</span>`}
+  ${canWrite(col)&&!(col==='prescriptions'&&me.role==='pharmacist')?`<button class="btn btn-gold add-btn" onclick="${col==='pharmacyTxns'?"openPharmacyTxn('بيع للمريض')":`editItem('${col}')`}">${icon('plus','sm')} ${col==='medicines'?L('إضافة دواء','Add medicine'):L('إضافة','Add')}</button>`:`<span class="pill a">${L('دورك للعرض فقط هنا','View only for your role')}</span>`}
  </div>
  <div class="panel">${col!=='doctors'&&rows.length>100?`<p style="color:var(--muted);font-weight:850">${L('يُعرض أول 100 من','Showing first 100 of')} ${rows.length} — ${L('ابحث للتصفية','search to filter')}</p>`:''}${rows.length?tableHTML(col,col==='doctors'?rows:rows.slice(0,100)):`<div class="empty"><b>${L('لا عناصر بعد','No items yet')}</b>${canWrite(col)?L('اضغط «+ إضافة» للبدء','Tap “+ Add” to start'):L('ستظهر العناصر هنا عند إضافتها','Items will appear here when added')}</div>`}</div>`;
  $('#q').oninput=e=>{searchQ=e.target.value;const pos=e.target.selectionStart;renderModule(col);const q=$('#q');q.focus();q.setSelectionRange(pos,pos);};
@@ -2524,7 +2525,7 @@ applyLang();
 /* استئناف جلسة محفوظة */
 (async()=>{
  if(!token)return;
- try{const r=await api('/me');me=r.user;writeCols=r.write||[];localMode=false;window._pendingCount=r.pendingCount||0;await enterApp();}
+ try{const r=await api('/me');me=r.user;writeCols=r.write||[];readCols=r.read||READ_LOCAL[me.role]||[];localMode=false;window._pendingCount=r.pendingCount||0;await enterApp();}
  catch(e){if(e.status===401){token='';localStorage.removeItem('zahraa_token');} /* انقطاع مؤقت لا يمسح الجلسة ولا الطابور */}
 })();
 

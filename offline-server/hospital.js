@@ -200,11 +200,14 @@ function initHospital(app, io, db) {
     return u && u.active && (u.status || 'approved') === 'approved' ? u : null;
   }
   const sanitize = (role, col, item) => {
-    if (!item || col !== 'patients' || role === 'admin' || role === 'doctor' || role === 'nurse' || role === 'reception') return item;
+    if (!item || role === 'admin' || role === 'doctor' || role === 'nurse') return item;
     const it = { ...item };
+    if (col === 'appointments' && role === 'accountant') { delete it.notes; return it; }
+    if (col !== 'patients') return item;
     if (role === 'accountant') { delete it.allergies; delete it.chronic; delete it.address; delete it.blood; }
+    if (role === 'reception') { delete it.allergies; delete it.chronic; delete it.blood; }
     if (role === 'lab' || role === 'radiology') { delete it.address; delete it.phone; delete it.chronic; }
-    if (role === 'pharmacist') { delete it.address; delete it.phone; delete it.chronic; }
+    if (role === 'pharmacist') { delete it.address; delete it.phone; } /* المزمن يبقى للصيدلي: تحقق صرف آمن */
     return it;
   };
   /* الصيدلي يرى فواتير/دفعات الصيدلية المرتبطة فقط، لا كل مالية المستشفى */
@@ -363,6 +366,31 @@ function initHospital(app, io, db) {
           if (!prev) { db.exec('ROLLBACK'); return { ok: false, error: 'الصيدلي يصرف وصفات الأطباء ولا ينشئ وصفة جديدة' }; }
           item = { ...prev, status: item.status, qty: item.qty !== undefined ? item.qty : prev.qty };
         }
+        /* قيود حقول حسب الدور: لا قرار سريري لغير أهله، ولا تلاعب بإيصال/مخزون */
+        if (user.role === 'nurse' && col === 'visits') {
+          item.diagnosis = prev ? (prev.diagnosis || '') : '';
+          item.plan = prev ? (prev.plan || '') : '';
+          if (prev) item.doctor = prev.doctor;
+        }
+        if ((user.role === 'lab' && col === 'labOrders') || (user.role === 'radiology' && col === 'radiologyOrders')) {
+          const field = col === 'labOrders' ? 'result' : 'report';
+          if (prev) item = { ...prev, [field]: item[field] !== undefined ? item[field] : prev[field],
+            status: item.status !== undefined ? item.status : prev.status };
+        }
+        if (user.role === 'reception' && col === 'admissions' && prev && prev.status === 'منوم' && item.status !== 'منوم') {
+          db.exec('ROLLBACK'); return { ok: false, error: 'خروج/تحويل المنوم قرار طبيب أو ممرض أو أدمن، لا الاستقبال' };
+        }
+        if (user.role === 'reception' && col === 'emergencies' && prev) {
+          item.triage = prev.triage;
+          if (prev.status === 'في الطوارئ' && item.status === 'خرج') item.status = prev.status;
+        }
+        if (user.role === 'accountant' && col === 'payments' && prev) {
+          item = { ...prev, method: item.method !== undefined ? item.method : prev.method,
+            date: item.date !== undefined ? item.date : prev.date };
+        }
+        if (user.role === 'pharmacist' && col === 'medicines' && prev) {
+          item.qty = prev.qty; /* العداد يتغير بالبيع/الشراء/الصرف فقط، لا بتعديل مباشر */
+        }
         if (col === 'prescriptions' && item.status === 'تم الصرف' && (!prev || prev.status !== 'تم الصرف') && !['pharmacist','admin'].includes(user.role)) {
           db.exec('ROLLBACK'); return { ok: false, error: 'صرف الوصفة للصيدلي فقط' };
         }
@@ -398,6 +426,29 @@ function initHospital(app, io, db) {
             if (Number(med.qty || 0) < qtyOf(item)) { db.exec('ROLLBACK'); return { ok: false, error: `مخزون ${med.name} لا يكفي: المتاح ${Number(med.qty || 0)} والمطلوب ${qtyOf(item)}` }; }
             med.qty = Number(med.qty || 0) - qtyOf(item);
             linked.push(['medicines', saveEntity('medicines', med, now, user)]);
+          }
+        }
+
+        /* صرف الوصفة ينشئ فاتورة صيدلية مرتبطة يراها المحاسب، وإلغاء الصرف يحذفها إن لم تُدفع */
+        if (col === 'prescriptions') {
+          const rxInvId = 'inv-rx-' + item.id.slice(0, 40);
+          if (item.status === 'تم الصرف') {
+            const med = findByName('medicines', item.medicine);
+            const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+            const amount = Number(med ? med.price || 0 : 0) * qty;
+            const prevInv = prevOf('invoices', rxInvId);
+            const paid = prevInv ? Number(prevInv.paid || 0) : 0;
+            if (amount > 0) linked.push(['invoices', saveEntity('invoices', { id: rxInvId,
+              patientName: item.patientName, service: `صيدلية: ${item.medicine} × ${qty} (وصفة)`,
+              amount, discount: 0, paid, remaining: Math.max(0, amount - paid),
+              status: paid >= amount ? 'مدفوعة' : paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة',
+              date: item.date || now.slice(0, 10), source: 'pharmacy', txnId: item.id }, now, user)]);
+          } else {
+            const prevInv = prevOf('invoices', rxInvId);
+            if (prevInv && Number(prevInv.paid || 0) <= 0) {
+              q.deleteEntity.run(now, 'invoices', rxInvId);
+              linked.push(['invoices', { id: rxInvId }, 'delete']);
+            }
           }
         }
 
