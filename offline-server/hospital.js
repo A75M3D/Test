@@ -53,10 +53,19 @@ function initHospital(app, io, db) {
   `);
 
   try { db.exec('ALTER TABLE h_users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { db.exec("ALTER TABLE h_users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"); } catch {}
+  db.exec("CREATE TABLE IF NOT EXISTS h_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')");
+  db.exec(`CREATE TABLE IF NOT EXISTS h_messages (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_type TEXT NOT NULL DEFAULT '',
+    file_size INTEGER NOT NULL DEFAULT 0, file_data TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, read_at TEXT)`);
   const q = {
     userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
-    allUsers: db.prepare('SELECT id, username, name, role, active, created_at FROM h_users ORDER BY created_at'),
+    allUsers: db.prepare('SELECT id, username, name, role, active, avatar, created_at FROM h_users ORDER BY created_at'),
+    setAvatar: db.prepare('UPDATE h_users SET avatar=? WHERE id=?'),
+    getSetting: db.prepare('SELECT value FROM h_settings WHERE key=?'),
+    setSetting: db.prepare('INSERT INTO h_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
     insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, created_at) VALUES (?,?,?,?,?,?,1,?,?)'),
     updateUser: db.prepare('UPDATE h_users SET name=?, role=?, active=? WHERE id=?'),
     setPassword: db.prepare('UPDATE h_users SET salt=?, hash=?, must_change=0 WHERE id=?'),
@@ -74,6 +83,12 @@ function initHospital(app, io, db) {
     recordOp: db.prepare('INSERT INTO h_ops (op_id, at) VALUES (?,?)'),
     audit: db.prepare('INSERT INTO h_audit (at, username, action, detail) VALUES (?,?,?,?)'),
     recentAudit: db.prepare('SELECT at, username, action, detail FROM h_audit ORDER BY id DESC LIMIT 100'),
+    insertMessage: db.prepare('INSERT INTO h_messages (id, from_id, to_id, body, file_name, file_type, file_size, file_data, created_at) VALUES (?,?,?,?,?,?,?,?,?)'),
+    thread: db.prepare(`SELECT * FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at LIMIT 300`),
+    markRead: db.prepare('UPDATE h_messages SET read_at=? WHERE to_id=? AND from_id=? AND read_at IS NULL'),
+    unread: db.prepare('SELECT from_id, COUNT(*) AS n FROM h_messages WHERE to_id=? AND read_at IS NULL GROUP BY from_id'),
+    messageUsers: db.prepare('SELECT id, username, name, role, avatar FROM h_users WHERE active=1 ORDER BY name'),
+    messageUsers: db.prepare('SELECT id, username, name, role, avatar FROM h_users WHERE active=1 ORDER BY name'),
   };
 
   if (q.countUsers.get().n === 0) {
@@ -83,7 +98,7 @@ function initHospital(app, io, db) {
   }
   seedIfEmpty(db, q);
 
-  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change });
+  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change, avatar: u.avatar || '' });
   const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? user.username : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
@@ -102,6 +117,8 @@ function initHospital(app, io, db) {
 
   const ns = io.of('/hospital');
   const broadcast = (event, payload) => ns.emit(event, payload);
+  const broadcastTo = (userId, event, payload) => ns.to('user:' + userId).emit(event, payload);
+  const kickUser = userId => { try { ns.in('user:' + userId).disconnectSockets(true); } catch {} };
 
   function applyOp(user, op) {
     user = q.userById.get(user.id); /* إعادة تحقق: المعطَّل أو المنزَّل دوره لا يكتب عبر سوكت قديم */
@@ -120,6 +137,7 @@ function initHospital(app, io, db) {
         item = op.item;
         if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id)) { db.exec('ROLLBACK'); return { ok: false, error: 'معرّف عنصر غير صالح' }; }
         for (const k of ['amount','qty','price','discount','age','low']) if (item[k] !== undefined && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'قيمة رقمية غير صالحة: ' + k }; }
+        if (col === 'invoices' && Number(item.discount || 0) > Number(item.amount || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'الخصم لا يمكن أن يتجاوز مبلغ الفاتورة' }; }
         item = { ...item, updatedAt: now, updatedBy: user.username };
         q.upsertEntity.run(col, item.id, JSON.stringify(item), now);
       } else if (op.action === 'delete') {
@@ -148,6 +166,19 @@ function initHospital(app, io, db) {
   const needAdmin = (req, res, next) => req.hUser.must_change ? res.status(403).json({ ok: false, error: 'غيّر كلمة المرور الأولى أولًا' }) : req.hUser.role === 'admin' ? next()
     : res.status(403).json({ ok: false, error: 'هذا الإجراء لمدير النظام فقط' });
 
+  const validAvatar = a => a === '' || (typeof a === 'string' && a.length <= 600000 &&
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(a));
+  const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '' }; };
+  /* صورة بروفايل المستشفى: تُقرأ قبل الدخول، ويغيّرها الأدمن فقط */
+  app.get(base + '/branding', (req, res) => res.json({ ok: true, ...branding() }));
+  app.put(base + '/branding', needAuth, needAdmin, (req, res) => {
+    const avatar = (req.body || {}).avatar;
+    if (!validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة غير صالحة أو كبيرة جدًا' });
+    q.setSetting.run('hospital_avatar', avatar);
+    audit(req.hUser, 'branding.avatar', avatar ? 'set' : 'removed');
+    broadcast('h:branding', { avatar, by: req.hUser.name });
+    res.json({ ok: true, avatar });
+  });
   app.post(base + '/login', (req, res) => {
     const { username, password } = req.body || {};
     const u = typeof username === 'string' ? q.userByName.get(username.trim().toLowerCase()) : null;
@@ -175,16 +206,18 @@ function initHospital(app, io, db) {
   app.get(base + '/users', needAuth, needAdmin, (req, res) =>
     res.json({ ok: true, users: q.allUsers.all().map(pub), roles: ROLES }));
   app.post(base + '/users', needAuth, needAdmin, (req, res) => {
-    const { username, name, role, password } = req.body || {};
+    const { username, name, role, password, avatar } = req.body || {};
     const un = String(username || '').trim().toLowerCase();
     if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
     if (!name || !String(name).trim()) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
     if (!ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (!password || String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
+    if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
     q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, new Date().toISOString());
+    if (avatar) q.setAvatar.run(avatar, id);
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
     broadcast('h:users', { by: req.hUser.name });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
@@ -192,11 +225,12 @@ function initHospital(app, io, db) {
   app.put(base + '/users/:id', needAuth, needAdmin, (req, res) => {
     const u = q.userById.get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
-    const { name, role, active, password } = req.body || {};
+    const { name, role, active, password, avatar } = req.body || {};
     if (role && !ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (u.id === req.hUser.id && (active === false || (role && role !== 'admin')))
       return res.status(400).json({ ok: false, error: 'لا تستطيع تعطيل حسابك أو إنزال صلاحيتك' });
     if (password && String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
+    if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     q.updateUser.run(name ? String(name).trim() : u.name, role || u.role,
       active === undefined ? u.active : (active ? 1 : 0), u.id);
     if (password) {
@@ -205,8 +239,11 @@ function initHospital(app, io, db) {
       q.deleteUserSessions.run(u.id);
     }
     if (active === false) q.deleteUserSessions.run(u.id);
+    if (active === false || password || (role && role !== u.role)) kickUser(u.id);
+    if (avatar !== undefined) q.setAvatar.run(avatar, u.id);
     audit(req.hUser, 'users.update', u.username);
     broadcast('h:users', { by: req.hUser.name });
+    broadcast('h:profile', { userId: u.id, avatar: avatar !== undefined ? avatar : (u.avatar || ''), name: name ? String(name).trim() : u.name });
     res.json({ ok: true, user: pub(q.userById.get(u.id)) });
   });
   app.delete(base + '/users/:id', needAuth, needAdmin, (req, res) => {
@@ -214,11 +251,63 @@ function initHospital(app, io, db) {
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
     if (u.id === req.hUser.id) return res.status(400).json({ ok: false, error: 'لا تستطيع حذف حسابك' });
     q.deleteUserSessions.run(u.id);
+    kickUser(u.id);
     q.deleteUser.run(u.id);
     audit(req.hUser, 'users.delete', u.username);
     broadcast('h:users', { by: req.hUser.name });
     res.json({ ok: true });
   });
+
+  /* ---------- المراسلة بين المسجلين: نص وكل أنواع الملفات ---------- */
+  const MAX_FILE = 4 * 1024 * 1024; /* حد آمن: 4MB للملف الواحد */
+  const pubMessage = m => ({ id: m.id, fromId: m.from_id, toId: m.to_id, body: m.body,
+    fileName: m.file_name, fileType: m.file_type, fileSize: m.file_size,
+    fileData: m.file_data, createdAt: m.created_at, readAt: m.read_at });
+  app.get(base + '/messages/users', needAuth, (req, res) => {
+    const unread = {};
+    for (const r of q.unread.all(req.hUser.id)) unread[r.from_id] = r.n;
+    res.json({ ok: true, maxFile: MAX_FILE, users: q.messageUsers.all()
+      .filter(u => u.id !== req.hUser.id)
+      .map(u => ({ id: u.id, username: u.username, name: u.name, role: u.role,
+        roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', unread: unread[u.id] || 0 })) });
+  });
+  app.get(base + '/messages', needAuth, (req, res) => {
+    const withId = String(req.query.with || '');
+    const other = q.userById.get(withId);
+    if (!other) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+    q.markRead.run(new Date().toISOString(), req.hUser.id, withId);
+    broadcastTo(withId, 'h:message-read', { by: req.hUser.id });
+    res.json({ ok: true, messages: q.thread.all(req.hUser.id, withId, withId, req.hUser.id).map(pubMessage) });
+  });
+  app.post(base + '/messages', needAuth, (req, res) => {
+    const { toId, body, file } = req.body || {};
+    const to = typeof toId === 'string' ? q.userById.get(toId) : null;
+    if (!to || !to.active) return res.status(404).json({ ok: false, error: 'المستلم غير موجود أو معطَّل' });
+    if (to.id === req.hUser.id) return res.status(400).json({ ok: false, error: 'لا تستطيع مراسلة نفسك' });
+    const text = String(body || '').slice(0, 4000);
+    let fileName = '', fileType = '', fileSize = 0, fileData = '';
+    if (file) {
+      fileName = String(file.name || 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180);
+      fileType = String(file.type || 'application/octet-stream').slice(0, 120);
+      fileData = String(file.data || '');
+      const m = fileData.match(/^data:[^;,]*;base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) return res.status(400).json({ ok: false, error: 'ملف غير صالح' });
+      fileSize = Math.floor(m[1].length * 3 / 4);
+      if (fileSize > MAX_FILE) return res.status(413).json({ ok: false, error: 'الملف أكبر من الحد الآمن 4MB' });
+    }
+    if (!text.trim() && !fileData) return res.status(400).json({ ok: false, error: 'اكتب رسالة أو أرفق ملفًا' });
+    const msg = { id: crypto.randomUUID(), from_id: req.hUser.id, to_id: to.id, body: text,
+      file_name: fileName, file_type: fileType, file_size: fileSize, file_data: fileData,
+      created_at: new Date().toISOString(), read_at: null };
+    q.insertMessage.run(msg.id, msg.from_id, msg.to_id, msg.body, msg.file_name,
+      msg.file_type, msg.file_size, msg.file_data, msg.created_at);
+    audit(req.hUser, 'message.send', to.username + (fileName ? ' + ' + fileName : ''));
+    const payload = { ...pubMessage(msg), fromName: req.hUser.name };
+    broadcastTo(to.id, 'h:message', payload);
+    broadcastTo(req.hUser.id, 'h:message', payload);
+    res.json({ ok: true, message: payload });
+  });
+
   app.post(base + '/change-password', needAuth, (req, res) => {
     const { current, next } = req.body || {};
     if (!verifyPassword(current || '', req.hUser.salt, req.hUser.hash))
@@ -237,6 +326,7 @@ function initHospital(app, io, db) {
     socket.hUser = user; next();
   });
   ns.on('connection', (socket) => {
+    socket.join('user:' + socket.hUser.id);
     socket.emit('h:state', state());
     socket.on('h:op', (op, ack) => {
       const r = applyOp(socket.hUser, op);
