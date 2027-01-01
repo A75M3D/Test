@@ -65,6 +65,11 @@ function initHospital(app, io, db) {
     body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_type TEXT NOT NULL DEFAULT '',
     file_size INTEGER NOT NULL DEFAULT 0, file_data TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL, read_at TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS h_uploads (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL, file_type TEXT NOT NULL DEFAULT '',
+    file_size INTEGER NOT NULL DEFAULT 0, total_chunks INTEGER NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS h_upload_chunks (upload_id TEXT NOT NULL, idx INTEGER NOT NULL,
+    data TEXT NOT NULL, PRIMARY KEY (upload_id, idx))`);
   const q = {
     userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
@@ -95,11 +100,18 @@ function initHospital(app, io, db) {
     audit: db.prepare('INSERT INTO h_audit (at, username, action, detail) VALUES (?,?,?,?)'),
     recentAudit: db.prepare('SELECT at, username, action, detail FROM h_audit ORDER BY id DESC LIMIT 100'),
     insertMessage: db.prepare('INSERT INTO h_messages (id, from_id, to_id, body, file_name, file_type, file_size, file_data, created_at) VALUES (?,?,?,?,?,?,?,?,?)'),
-    thread: db.prepare(`SELECT * FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at LIMIT 300`),
+    thread: db.prepare(`SELECT id, from_id, to_id, body, file_name, file_type, file_size, (file_data<>'') AS has_file, created_at, read_at FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at DESC LIMIT 300`),
     markRead: db.prepare('UPDATE h_messages SET read_at=? WHERE to_id=? AND from_id=? AND read_at IS NULL'),
     unread: db.prepare('SELECT from_id, COUNT(*) AS n FROM h_messages WHERE to_id=? AND read_at IS NULL GROUP BY from_id'),
     insertAnnouncement: db.prepare('INSERT INTO h_announcements (id, from_id, from_name, title, body, created_at) VALUES (?,?,?,?,?,?)'),
     recentAnnouncements: db.prepare('SELECT * FROM h_announcements ORDER BY created_at DESC LIMIT 50'),
+    insertUpload: db.prepare('INSERT INTO h_uploads (id, from_id, to_id, body, file_name, file_type, file_size, total_chunks, created_at) VALUES (?,?,?,?,?,?,?,?,?)'),
+    uploadById: db.prepare('SELECT * FROM h_uploads WHERE id=?'),
+    insertChunk: db.prepare('INSERT INTO h_upload_chunks (upload_id, idx, data) VALUES (?,?,?) ON CONFLICT(upload_id, idx) DO UPDATE SET data=excluded.data'),
+    uploadChunks: db.prepare('SELECT idx, data FROM h_upload_chunks WHERE upload_id=? ORDER BY idx'),
+    deleteUpload: db.prepare('DELETE FROM h_uploads WHERE id=?'),
+    deleteUploadChunks: db.prepare('DELETE FROM h_upload_chunks WHERE upload_id=?'),
+    messageById: db.prepare('SELECT * FROM h_messages WHERE id=?'),
     messageUsers: db.prepare("SELECT id, username, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
   };
 
@@ -178,7 +190,7 @@ function initHospital(app, io, db) {
   const needAdmin = (req, res, next) => req.hUser.must_change ? res.status(403).json({ ok: false, error: 'غيّر كلمة المرور الأولى أولًا' }) : req.hUser.role === 'admin' ? next()
     : res.status(403).json({ ok: false, error: 'هذا الإجراء لمدير النظام فقط' });
 
-  const validAvatar = a => a === '' || (typeof a === 'string' && a.length <= 600000 &&
+  const validAvatar = a => a === '' || (typeof a === 'string' &&
     /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(a));
   const cleanPhone = v => String(v || '').replace(/[^+0-9]/g, '').replace(/(?!^)\+/g, '').slice(0, 20);
   const validPhone = v => v === '' || /^\+?[0-9]{7,15}$/.test(v);
@@ -191,7 +203,7 @@ function initHospital(app, io, db) {
   const SOUND_KINDS = ['notify', 'message', 'login', 'success', 'error'];
   const SOUND_PRESETS = ['default', 'bell', 'soft', 'digital', 'classic'];
   const validSound = v => v === '' || SOUND_PRESETS.includes(v) ||
-    (typeof v === 'string' && v.length <= 2500000 && /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac);base64,[A-Za-z0-9+/=]+$/.test(v));
+    (typeof v === 'string' && /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac);base64,[A-Za-z0-9+/=]+$/.test(v));
   const sounds = () => { try { const r = q.getSetting.get('hospital_sounds'); const o = r ? JSON.parse(r.value) : {}; const out = {}; SOUND_KINDS.forEach(k => out[k] = validSound(o[k] || '') ? (o[k] || '') : ''); return out; } catch { return {}; } };
   const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '', sounds: sounds() }; };
   /* صورة بروفايل المستشفى: تُقرأ قبل الدخول، ويغيّرها الأدمن فقط */
@@ -374,15 +386,39 @@ function initHospital(app, io, db) {
     res.json({ ok: true });
   });
 
-  /* ---------- المراسلة بين المسجلين: نص وكل أنواع الملفات ---------- */
-  const MAX_FILE = 4 * 1024 * 1024; /* حد آمن: 4MB للملف الواحد */
+  /* ---------- المراسلة بين المسجلين: نص وكل أنواع الملفات دون أي حد للحجم ----------
+     الملفات تُرسل متقطعة (chunked) قطعة قطعة حتى لا يرفضها حد جسم الطلب
+     ولا حد Socket.IO، وتُبث بياناتها الوصفية فقط؛ الملف نفسه يُنزَّل
+     بطلب منفصل للمشاركين في المحادثة فقط. كل الأدوار ترسل وتستقبل. */
   const pubMessage = m => ({ id: m.id, fromId: m.from_id, toId: m.to_id, body: m.body,
     fileName: m.file_name, fileType: m.file_type, fileSize: m.file_size,
-    fileData: m.file_data, createdAt: m.created_at, readAt: m.read_at });
+    hasFile: !!(m.has_file || m.file_data), createdAt: m.created_at, readAt: m.read_at });
+  const cleanFileName = n => String(n || 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180) || 'file';
+  const cleanFileType = t => String(t || 'application/octet-stream').replace(/[^\w!#$&^_.+\/-]/g, '').slice(0, 120) || 'application/octet-stream';
+  const recipientOf = (req, toId) => {
+    const to = typeof toId === 'string' ? q.userById.get(toId) : null;
+    if (!to || !to.active || (to.status || 'approved') !== 'approved') return { error: [404, 'المستلم غير موجود أو معطَّل'] };
+    if (to.id === req.hUser.id) return { error: [400, 'لا تستطيع مراسلة نفسك'] };
+    return { to };
+  };
+  const deliverMessage = (req, to, text, fileName, fileType, fileSize, fileData, broadcastNow = true) => {
+    const msg = { id: crypto.randomUUID(), from_id: req.hUser.id, to_id: to.id, body: text,
+      file_name: fileName, file_type: fileType, file_size: fileSize, file_data: fileData,
+      created_at: new Date().toISOString(), read_at: null };
+    q.insertMessage.run(msg.id, msg.from_id, msg.to_id, msg.body, msg.file_name,
+      msg.file_type, msg.file_size, msg.file_data, msg.created_at);
+    audit(req.hUser, 'message.send', to.username + (fileName ? ' + ' + fileName : ''));
+    const payload = { ...pubMessage(msg), fromName: req.hUser.name };
+    if (broadcastNow) {
+      broadcastTo(to.id, 'h:message', payload);
+      broadcastTo(req.hUser.id, 'h:message', payload);
+    }
+    return payload;
+  };
   app.get(base + '/messages/users', needAuth, (req, res) => {
     const unread = {};
     for (const r of q.unread.all(req.hUser.id)) unread[r.from_id] = r.n;
-    res.json({ ok: true, maxFile: MAX_FILE, users: q.messageUsers.all()
+    res.json({ ok: true, users: q.messageUsers.all()
       .filter(u => u.id !== req.hUser.id)
       .map(u => ({ id: u.id, username: u.username, name: u.name, role: u.role,
         roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0 })) });
@@ -393,35 +429,103 @@ function initHospital(app, io, db) {
     if (!other) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
     q.markRead.run(new Date().toISOString(), req.hUser.id, withId);
     broadcastTo(withId, 'h:message-read', { by: req.hUser.id });
-    res.json({ ok: true, messages: q.thread.all(req.hUser.id, withId, withId, req.hUser.id).map(pubMessage) });
+    res.json({ ok: true, messages: q.thread.all(req.hUser.id, withId, withId, req.hUser.id).reverse().map(pubMessage) });
+  });
+  /* تنزيل ملف رسالة: للمشاركين في المحادثة فقط */
+  app.get(base + '/messages/:id/file', needAuth, (req, res) => {
+    const m = q.messageById.get(req.params.id);
+    if (!m || !m.file_data || (m.from_id !== req.hUser.id && m.to_id !== req.hUser.id))
+      return res.status(404).json({ ok: false, error: 'الملف غير موجود' });
+    const match = String(m.file_data).match(/^data:[^,]*;base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) return res.status(500).json({ ok: false, error: 'الملف تالف' });
+    const buf = Buffer.from(match[1], 'base64');
+    res.set('Content-Type', cleanFileType(m.file_type));
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Length', String(buf.length));
+    res.set('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(m.file_name || 'file'));
+    res.send(buf);
   });
   app.post(base + '/messages', needAuth, (req, res) => {
     const { toId, body, file } = req.body || {};
-    const to = typeof toId === 'string' ? q.userById.get(toId) : null;
-    if (!to || !to.active || (to.status || 'approved') !== 'approved') return res.status(404).json({ ok: false, error: 'المستلم غير موجود أو معطَّل' });
-    if (to.id === req.hUser.id) return res.status(400).json({ ok: false, error: 'لا تستطيع مراسلة نفسك' });
+    const { to, error } = recipientOf(req, toId);
+    if (error) return res.status(error[0]).json({ ok: false, error: error[1] });
     const text = String(body || '').slice(0, 4000);
     let fileName = '', fileType = '', fileSize = 0, fileData = '';
     if (file) {
-      fileName = String(file.name || 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180);
-      fileType = String(file.type || 'application/octet-stream').slice(0, 120);
+      fileName = cleanFileName(file.name);
+      fileType = cleanFileType(file.type);
       fileData = String(file.data || '');
-      const m = fileData.match(/^data:[^;,]*;base64,([A-Za-z0-9+/=]+)$/);
+      const m = fileData.match(/^data:[^,]*;base64,([A-Za-z0-9+/=]+)$/);
       if (!m) return res.status(400).json({ ok: false, error: 'ملف غير صالح' });
-      fileSize = Math.floor(m[1].length * 3 / 4);
-      if (fileSize > MAX_FILE) return res.status(413).json({ ok: false, error: 'الملف أكبر من الحد الآمن 4MB' });
+      fileSize = Buffer.from(m[1], 'base64').length;
     }
     if (!text.trim() && !fileData) return res.status(400).json({ ok: false, error: 'اكتب رسالة أو أرفق ملفًا' });
-    const msg = { id: crypto.randomUUID(), from_id: req.hUser.id, to_id: to.id, body: text,
-      file_name: fileName, file_type: fileType, file_size: fileSize, file_data: fileData,
-      created_at: new Date().toISOString(), read_at: null };
-    q.insertMessage.run(msg.id, msg.from_id, msg.to_id, msg.body, msg.file_name,
-      msg.file_type, msg.file_size, msg.file_data, msg.created_at);
-    audit(req.hUser, 'message.send', to.username + (fileName ? ' + ' + fileName : ''));
-    const payload = { ...pubMessage(msg), fromName: req.hUser.name };
-    broadcastTo(to.id, 'h:message', payload);
-    broadcastTo(req.hUser.id, 'h:message', payload);
-    res.json({ ok: true, message: payload });
+    res.json({ ok: true, message: deliverMessage(req, to, text, fileName, fileType, fileSize, fileData) });
+  });
+  /* إرسال متقطع للملفات بأي حجم: بدء، قطع، إتمام */
+  app.post(base + '/messages/upload/start', needAuth, (req, res) => {
+    const { toId, body, fileName, fileType, fileSize, totalChunks } = req.body || {};
+    const { to, error } = recipientOf(req, toId);
+    if (error) return res.status(error[0]).json({ ok: false, error: error[1] });
+    const chunks = Number(totalChunks);
+    const declared = Math.max(0, Math.floor(Number(fileSize) || 0));
+    const expected = Math.max(1, Math.ceil(declared / (384 * 1024)));
+    if (!Number.isInteger(chunks) || chunks < 1 || chunks !== expected)
+      return res.status(400).json({ ok: false, error: 'عدد قطع الملف غير صالح' });
+    /* تنظيف رفعات مهجورة أقدم من يوم حتى لا تملأ القرص */
+    try {
+      const stale = db.prepare("SELECT id FROM h_uploads WHERE created_at < datetime('now','-1 day')").all();
+      for (const r of stale) { q.deleteUploadChunks.run(r.id); q.deleteUpload.run(r.id); }
+    } catch {}
+    const id = crypto.randomUUID();
+    q.insertUpload.run(id, req.hUser.id, to.id, String(body || '').slice(0, 4000),
+      cleanFileName(fileName), cleanFileType(fileType),
+      declared, chunks, new Date().toISOString());
+    res.json({ ok: true, uploadId: id });
+  });
+  const ownUpload = (req, res) => {
+    const up = q.uploadById.get(String((req.body || {}).uploadId || ''));
+    if (!up || up.from_id !== req.hUser.id) { res.status(404).json({ ok: false, error: 'عملية الإرسال غير موجودة' }); return null; }
+    return up;
+  };
+  app.post(base + '/messages/upload/chunk', needAuth, (req, res) => {
+    const up = ownUpload(req, res); if (!up) return;
+    const idx = Number((req.body || {}).index);
+    const data = String((req.body || {}).data || '');
+    if (!Number.isInteger(idx) || idx < 0 || idx >= up.total_chunks ||
+        data.length > 524288 || (up.file_size > 0 && !data) || !/^[A-Za-z0-9+/=]*$/.test(data))
+      return res.status(400).json({ ok: false, error: 'قطعة ملف غير صالحة' });
+    q.insertChunk.run(up.id, idx, data);
+    res.json({ ok: true, received: idx + 1, totalChunks: up.total_chunks });
+  });
+  app.post(base + '/messages/upload/complete', needAuth, (req, res) => {
+    const up = ownUpload(req, res); if (!up) return;
+    const { to, error } = recipientOf(req, up.to_id);
+    if (error) return res.status(error[0]).json({ ok: false, error: error[1] });
+    const rows = q.uploadChunks.all(up.id);
+    if (rows.length !== up.total_chunks || rows.some((r, i) => r.idx !== i))
+      return res.status(409).json({ ok: false, error: 'الملف لم يكتمل بعد — أعد الإرسال', received: rows.length, totalChunks: up.total_chunks });
+    const b64 = rows.map(r => r.data).join('');
+    const fileData = 'data:' + up.file_type + ';base64,' + b64;
+    const fileSize = Buffer.from(b64, 'base64').length;
+    if (up.file_size > 0 && fileSize !== up.file_size)
+      return res.status(409).json({ ok: false, error: 'حجم الملف المستلم لا يطابق المعلن — أعد الإرسال' });
+    db.exec('BEGIN');
+    try {
+      const payload = deliverMessage(req, to, up.body, up.file_name, up.file_type, fileSize, fileData, false);
+      q.deleteUploadChunks.run(up.id);
+      q.deleteUpload.run(up.id);
+      db.exec('COMMIT');
+      broadcastTo(to.id, 'h:message', payload);
+      broadcastTo(req.hUser.id, 'h:message', payload);
+      res.json({ ok: true, message: payload });
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} res.status(500).json({ ok: false, error: 'تعذّر حفظ الملف في السيرفر' }); }
+  });
+  app.post(base + '/messages/upload/abort', needAuth, (req, res) => {
+    const up = ownUpload(req, res); if (!up) return;
+    q.deleteUploadChunks.run(up.id);
+    q.deleteUpload.run(up.id);
+    res.json({ ok: true });
   });
 
   /* إشعارات/رسائل عامة من الأدمن لكل مستخدم: تصل فورًا مع صوت وتُحفظ في السجل */

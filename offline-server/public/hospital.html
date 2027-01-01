@@ -260,7 +260,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
-      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — تسجيل ذاتي وموافقة الأدمن</div>
+      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — ملفات بأي حجم لكل المستخدمين</div>
     </div>
   </aside>
   <main>
@@ -437,7 +437,6 @@ function readPhoto(file,size=384){
  return new Promise((res,rej)=>{
   if(!file)return res('');
   if(!/^image\//.test(file.type))return rej(new Error('اختر ملف صورة'));
-  if(file.size>12*1024*1024)return rej(new Error('الصورة أكبر من 12MB'));
   const img=new Image(),url=URL.createObjectURL(file);
   img.onload=()=>{try{
    const sc=Math.min(1,size/Math.max(img.width,img.height));
@@ -1046,7 +1045,7 @@ $('#passBtn').onclick=()=>{
 
 /* ===== المراسلة بين المسجلين: نص وكل أنواع الملفات ===== */
 window._unreadTotal=0;window._chatWith='';window._chatUsers=[];
-const MAX_FILE=4*1024*1024;
+/* لا حد لحجم الصور أو الملفات — الإرسال متقطع بأي حجم */
 const fileSizeTxt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':n>1024?Math.round(n/1024)+' KB':n+' B';
 function localMsgs(){return JSON.parse(localStorage.getItem('zahraa_local_msgs')||'[]');}
 function saveLocalMsgs(v){localStorage.setItem('zahraa_local_msgs',JSON.stringify(v));}
@@ -1063,21 +1062,65 @@ async function refreshChatUsers(rerender=true){
   if(rerender&&page==='messages')renderMessages(true);
  }catch{}
 }
+const _fileBlobs=new Map();
+function idbFiles(){return new Promise((res,rej)=>{const r=indexedDB.open('zahraa_files',1);
+ r.onupgradeneeded=()=>r.result.createObjectStore('files');
+ r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
+async function idbPutFile(id,blob){const db=await idbFiles();return new Promise((res,rej)=>{
+ const tx=db.transaction('files','readwrite');tx.objectStore('files').put(blob,id);
+ tx.oncomplete=res;tx.onerror=()=>rej(tx.error);});}
+async function idbGetFile(id){const db=await idbFiles();return new Promise((res,rej)=>{
+ const rq=db.transaction('files').objectStore('files').get(id);
+ rq.onsuccess=()=>res(rq.result||null);rq.onerror=()=>rej(rq.error);});}
+async function msgFileBlob(m){
+ if(_fileBlobs.has(m.id))return _fileBlobs.get(m.id);
+ const p=(async()=>{
+  if(m.fileData){const r=await fetch(m.fileData);return r.blob();}
+  if(localMode)return idbGetFile(m.id);
+  const r=await fetch('/api/hospital/messages/'+encodeURIComponent(m.id)+'/file',
+   {headers:token?{Authorization:'Bearer '+token}:{}});
+  if(!r.ok)throw new Error(L('تعذّر تنزيل الملف','Could not download the file'));
+  return r.blob();})();
+ _fileBlobs.set(m.id,p);return p;
+}
+window.loadMediaPreview=async function(btn,id,kind){
+ btn.disabled=true;btn.textContent='⏳ '+L('جاري التحميل…','Loading…');
+ try{const blob=await msgFileBlob({id});const el=document.createElement(kind);
+  el.controls=true;el.style.maxWidth='100%';el.style.borderRadius='14px';
+  el.src=URL.createObjectURL(blob);btn.replaceWith(el);el.play().catch(()=>{});}
+ catch(e){btn.disabled=false;toast('⚠️ '+e.message,true);}
+};
+window.downloadMsgFile=async function(id,name){
+ try{const blob=await msgFileBlob({id});const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=name||'file';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);}
+ catch(e){toast('⚠️ '+e.message,true);}
+};
+async function hydrateMsgFiles(root){
+ for(const el of (root||document).querySelectorAll('[data-file-preview]:not([data-hydrated])')){
+  el.dataset.hydrated='1';
+  try{const blob=await msgFileBlob({id:el.dataset.filePreview,fileData:el.dataset.fileData||''});
+   if(blob)el.src=URL.createObjectURL(blob);}catch{}
+ }
+}
 function msgBubble(m){
  const mine=m.fromId===me.id;
  const time=new Date(m.createdAt).toLocaleString(lang==='en'?'en-GB':'ar-EG',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'numeric'});
  let file='';
- if(m.fileData){
-  const isImg=/^image\//.test(m.fileType||'');
-  file=(isImg?`<img src="${esc(m.fileData)}" alt="${esc(m.fileName)}">`:'')+
-   `<a class="file-chip" href="${esc(m.fileData)}" download="${esc(m.fileName)}">📎 <span>${esc(m.fileName)}</span><small>${fileSizeTxt(m.fileSize||0)} • ⬇ ${L('تنزيل','Download')}</small></a>`;
+ if(m.hasFile||m.fileData){
+  const t=m.fileType||'';
+  const preview=/^image\//.test(t)?`<img data-file-preview="${esc(m.id)}" alt="${esc(m.fileName)}">`
+   :/^video\//.test(t)?`<button type="button" class="btn btn-light" style="display:block;margin:6px 0" onclick="loadMediaPreview(this,'${esc(m.id)}','video')">▶ ${L('تشغيل الفيديو','Play video')} (${fileSizeTxt(m.fileSize||0)})</button>`
+   :/^audio\//.test(t)?`<button type="button" class="btn btn-light" style="display:block;margin:6px 0" onclick="loadMediaPreview(this,'${esc(m.id)}','audio')">▶ ${L('تشغيل الصوت','Play audio')} (${fileSizeTxt(m.fileSize||0)})</button>`:'';
+  file=preview+
+   `<button type="button" class="file-chip" onclick="downloadMsgFile('${esc(m.id)}','${esc(String(m.fileName||'file').replace(/'/g,''))}')">📎 <span>${esc(m.fileName)}</span><small>${fileSizeTxt(m.fileSize||0)} • ⬇ ${L('تنزيل','Download')}</small></button>`;
  }
  return `<div class="bubble ${mine?'mine':'theirs'}" data-mid="${esc(m.id)}">${esc(m.body||'')}${file}<time>${time}${mine&&m.readAt?' ✓✓':''}</time></div>`;
 }
 window.appendMessage=function(m){
  const th=$('#thread');if(!th||th.querySelector(`[data-mid="${CSS.escape(m.id)}"]`))return;
  const empty=th.querySelector('.empty');if(empty)empty.remove();
- th.insertAdjacentHTML('beforeend',msgBubble(m));th.scrollTop=th.scrollHeight;
+ th.insertAdjacentHTML('beforeend',msgBubble(m));th.scrollTop=th.scrollHeight;hydrateMsgFiles(th);
 };
 async function renderMessages(keepThread){
  if(!keepThread)$('#content').innerHTML=`<div class="panel"><div class="empty"><b>${L('جاري تحميل المراسلة…','Loading messages…')}</b></div></div>`;
@@ -1107,13 +1150,13 @@ async function renderMessages(keepThread){
     <div style="flex:1"><b style="font-size:18px">${esc(other.name)}</b><div class="role" style="color:var(--muted);font-weight:850">${esc(userMeta(other))} • <span dir="ltr">@${esc(other.username)}</span></div><div style="margin-top:6px">${contactBtns(other)}</div></div></div>
    <div class="thread" id="thread"><div class="empty"><b>${L('جاري تحميل المحادثة…','Loading conversation…')}</b></div></div>
    <form class="composer" id="composer">
-    <label class="btn btn-light" style="padding:13px 15px" title="${L('إرفاق ملف — كل الأنواع، حتى 4MB','Attach a file — all types, up to 4MB')}">📎
+    <label class="btn btn-light" style="padding:13px 15px" title="${L('إرفاق ملف — كل الأنواع وبأي حجم','Attach a file — all types, any size')}">📎
      <input type="file" id="msgFile" hidden></label>
     <textarea class="field" id="msgText" rows="1" placeholder="${L('اكتب رسالتك… (Enter للإرسال)','Write your message… (Enter to send)')}"></textarea>
     <button class="btn btn-gold" style="padding:13px 20px">➤ ${L('إرسال','Send')}</button>
     <div class="attach-name" id="attachName"></div>
    </form>
-   <p style="color:var(--muted);font-weight:750;margin:10px 0 0">${L('كل أنواع الملفات مدعومة: صور، PDF، Word، Excel، صوت، فيديو، مضغوط… بحد آمن 4MB للملف، واسحب الملف وأفلته هنا أيضًا.','All file types supported: images, PDF, Word, Excel, audio, video, archives… up to a safe 4MB per file. Drag & drop works too.')}</p>`
+   <p style="color:var(--muted);font-weight:750;margin:10px 0 0">${L('كل أنواع الملفات مدعومة: صور، فيديو، PDF، Word، Excel، صوت، مضغوط… بأي حجم ودون حد، واسحب الملف وأفلته هنا أيضًا.','All file types supported: images, video, PDF, Word, Excel, audio, archives… any size, no limit. Drag & drop works too.')}</p>`
    :`<div class="empty"><b>${L('اختر شخصًا لبدء المراسلة','Choose someone to start messaging')}</b></div>`}
   </div>
  </div>`;
@@ -1131,18 +1174,15 @@ async function renderMessages(keepThread){
  const th=$('#thread');
  if(th){th.innerHTML=msgs.length?msgs.map(msgBubble).join('')
    :`<div class="empty"><b>${L('لا رسائل بعد','No messages yet')}</b>${L('ابدأ المحادثة برسالة أو ملف 📎','Start with a message or a file 📎')}</div>`;
-  th.scrollTop=th.scrollHeight;}
+  th.scrollTop=th.scrollHeight;hydrateMsgFiles(th);}
  refreshChatUsers(false);
  /* الإرسال */
  let pendingFile=null;
  const fileInput=$('#msgFile'),attachName=$('#attachName');
  const takeFile=f=>{
   if(!f)return;
-  if(f.size>MAX_FILE){toast('⚠️ '+L('الملف أكبر من الحد الآمن 4MB','File exceeds the safe 4MB limit'),true);return;}
-  const rd=new FileReader();
-  rd.onload=()=>{pendingFile={name:f.name,type:f.type||'application/octet-stream',data:rd.result};
-   attachName.textContent='📎 '+f.name+' ('+fileSizeTxt(f.size)+')';chime('success');};
-  rd.readAsDataURL(f);
+  pendingFile=f;
+  attachName.textContent='📎 '+f.name+' ('+fileSizeTxt(f.size)+')';chime('success');
  };
  fileInput.onchange=()=>takeFile(fileInput.files[0]);
  const panel=th.closest('.panel');
@@ -1159,12 +1199,39 @@ async function renderMessages(keepThread){
    let m;
    if(localMode){
     m={id:uid(),fromId:me.id,toId:other.id,body:text,fileName:pendingFile?pendingFile.name:'',
-     fileType:pendingFile?pendingFile.type:'',fileSize:pendingFile?Math.floor(pendingFile.data.length*3/4):0,
-     fileData:pendingFile?pendingFile.data:'',createdAt:new Date().toISOString(),readAt:null};
+     fileType:pendingFile?(pendingFile.type||'application/octet-stream'):'',fileSize:pendingFile?pendingFile.size:0,
+     hasFile:!!pendingFile,createdAt:new Date().toISOString(),readAt:null};
+    if(pendingFile)await idbPutFile(m.id,pendingFile);
     const all=localMsgs();all.push(m);saveLocalMsgs(all);appendMessage(m);
-   }else{
-    const r=await api('/messages',{method:'POST',body:JSON.stringify({toId:other.id,body:text,file:pendingFile})});
+   }else if(!pendingFile){
+    const r=await api('/messages',{method:'POST',body:JSON.stringify({toId:other.id,body:text})});
     m=r.message;appendMessage(m);
+   }else{
+    /* إرسال متقطع: قطع 384KB مع إعادة محاولة، بأي حجم ودون رفض */
+    const CHUNK=384*1024,total=Math.max(1,Math.ceil(pendingFile.size/CHUNK));
+    const start=await api('/messages/upload/start',{method:'POST',body:JSON.stringify({
+     toId:other.id,body:text,fileName:pendingFile.name,
+     fileType:pendingFile.type||'application/octet-stream',fileSize:pendingFile.size,totalChunks:total})});
+    const uploadId=start.uploadId;
+    try{
+     for(let i=0;i<total;i++){
+      const buf=new Uint8Array(await pendingFile.slice(i*CHUNK,(i+1)*CHUNK).arrayBuffer());
+      let bin='';for(let j=0;j<buf.length;j+=32768)bin+=String.fromCharCode.apply(null,buf.subarray(j,j+32768));
+      const data=btoa(bin);
+      let sent=false,lastErr=null;
+      for(let attempt=0;attempt<3&&!sent;attempt++){
+       try{await api('/messages/upload/chunk',{method:'POST',body:JSON.stringify({uploadId,index:i,data})});sent=true;}
+       catch(err){lastErr=err;await new Promise(r=>setTimeout(r,600*(attempt+1)));}
+      }
+      if(!sent)throw lastErr||new Error(L('تعذّر إرسال الملف','Could not send the file'));
+      attachName.textContent='📤 '+pendingFile.name+' — '+Math.round((i+1)/total*100)+'%';
+     }
+     const done=await api('/messages/upload/complete',{method:'POST',body:JSON.stringify({uploadId})});
+     m=done.message;appendMessage(m);
+    }catch(err){
+     try{await api('/messages/upload/abort',{method:'POST',body:JSON.stringify({uploadId})});}catch{}
+     throw err;
+    }
    }
    $('#msgText').value='';pendingFile=null;fileInput.value='';attachName.textContent='';chime('success');
   }catch(err){toast('⚠️ '+err.message,true);}
@@ -1269,7 +1336,7 @@ $('#soundsBtn').onclick=()=>{
  const presets=[['','الافتراضي الاحترافي','Default professional'],['bell','جرس واضح','Clear bell'],['soft','هادئ ناعم','Soft'],['digital','رقمي سريع','Digital'],['classic','كلاسيكي','Classic']];
  const cur={...(branding.sounds||{})};
  $('#dlgBody').innerHTML=`<h2>🎵 ${L('تغيير الأصوات','Change sounds')}</h2>
- <p>${L('اختر صوتًا جاهزًا أو ارفع ملف صوت لكل نوع. تُحفظ وتتزامن فورًا لكل الأجهزة. الحد الآمن نحو 1.8MB للملف.','Choose a preset or upload an audio file for each type. Saved and synced instantly to every device. Safe limit about 1.8MB per file.')}</p>
+ <p>${L('اختر صوتًا جاهزًا أو ارفع ملف صوت لكل نوع. تُحفظ وتتزامن فورًا لكل الأجهزة. دون أي حد للحجم.','Choose a preset or upload an audio file for each type. Saved and synced instantly to every device. No size limit.')}</p>
  <form class="form" id="soundsForm">${kinds.map(([k,ar,en])=>`
   <div class="wide" style="border:1px solid var(--line);border-radius:16px;padding:12px">
    <b>${L(ar,en)}</b>
@@ -1283,7 +1350,6 @@ $('#soundsBtn').onclick=()=>{
  $('#dlg').showModal();
  kinds.forEach(([k])=>{
   $('#sndf_'+k).onchange=e=>{const f=e.target.files[0];if(!f)return;
-   if(f.size>1800000){toast('⚠️ '+L('ملف الصوت كبير جدًا','Audio file too large'),true);return;}
    const r=new FileReader();r.onload=()=>{cur[k]=r.result;const sel=$('#snd_'+k);if(!sel.querySelector('[value="__custom"]'))sel.insertAdjacentHTML('beforeend',`<option value="__custom">${L('ملف مرفوع','Uploaded file')}</option>`);sel.value='__custom';playCustomSound(cur[k]);};r.readAsDataURL(f);};
   $('#snd_'+k).onchange=e=>{if(e.target.value!=='__custom')cur[k]=e.target.value;};
  });

@@ -124,7 +124,7 @@ async function main() {
   // واجهة: أنيميشن دخول، زر إغلاق الشريط، طباعة فواتير، صوت مميز
   assert(page.includes('ecg') && page.includes('sideClose') && page.includes('printDoc') && page.includes('chime') && page.includes('renderDevices') && page.includes('copyJoin') && page.includes('ربط الأجهزة'), 'تحسينات الواجهة غير موجودة');
 
-  // المراسلة: نص + ملف، بث لحظي للمستلم، حد الحجم، غير المسجل مرفوض
+  // المراسلة: نص + ملف، بث لحظي للمستلم، دون حد حجم، غير المسجل مرفوض
   const docRow = users.find(u => u.username === 'doctor1');
   const deskRow = users.find(u => u.username === 'desk1');
   const msgEv = new Promise(res => sDoc.on('h:message', m => { if (m.body === 'سلام يا دكتور') res(m); }));
@@ -136,10 +136,50 @@ async function main() {
   assert.strictEqual(gotMsg.fileName, 'تقرير.pdf', 'الملف لم يصل مع الرسالة');
   r = await call('/api/hospital/messages?with=' + deskRow.id, {}, doc.token);
   assert(r.body.messages.some(m => m.body === 'سلام يا دكتور'), 'المحادثة لا تظهر للمستلم');
-  r = await call('/api/hospital/messages', { method: 'POST', body: JSON.stringify({
-    toId: docRow.id, file: { name: 'big.bin', type: 'application/octet-stream',
-      data: 'data:application/octet-stream;base64,' + 'A'.repeat(6 * 1024 * 1024) } }) }, desk.token);
-  assert.strictEqual(r.status, 413, 'ملف أكبر من الحد لم يُرفض');
+  // دون أي حد للحجم: مستخدم غير أدمن (الاستقبال) يرسل صورة وفيديو وملفًا أكبر من 4MB متقطعًا
+  const sendChunked = async (token, toId, name, type, buf, body) => {
+    const CHUNK = 384 * 1024, total = Math.max(1, Math.ceil(buf.length / CHUNK));
+    let rr = await call('/api/hospital/messages/upload/start', { method: 'POST', body: JSON.stringify(
+      { toId, body: body || '', fileName: name, fileType: type, fileSize: buf.length, totalChunks: total }) }, token);
+    assert.strictEqual(rr.body.ok, true, 'بدء الإرسال المتقطع فشل: ' + JSON.stringify(rr.body));
+    const uploadId = rr.body.uploadId;
+    for (let i = 0; i < total; i++) {
+      rr = await call('/api/hospital/messages/upload/chunk', { method: 'POST', body: JSON.stringify(
+        { uploadId, index: i, data: buf.subarray(i * CHUNK, (i + 1) * CHUNK).toString('base64') }) }, token);
+      assert.strictEqual(rr.body.ok, true, 'قطعة ملف رُفضت: ' + JSON.stringify(rr.body));
+    }
+    rr = await call('/api/hospital/messages/upload/complete', { method: 'POST', body: JSON.stringify({ uploadId }) }, token);
+    assert.strictEqual(rr.body.ok, true, 'إتمام الإرسال المتقطع فشل: ' + JSON.stringify(rr.body));
+    return rr.body.message;
+  };
+  const bigImg = Buffer.alloc(5 * 1024 * 1024 + 123, 7); // صورة أكبر من الحد القديم 4MB
+  const imgEv = new Promise(res => sDoc.on('h:message', m => { if (m.fileName === 'صورة-كبيرة.jpg') res(m); }));
+  const imgMsg = await sendChunked(desk.token, docRow.id, 'صورة-كبيرة.jpg', 'image/jpeg', bigImg, 'صورة من الاستقبال');
+  assert.strictEqual(imgMsg.hasFile, true);
+  assert.strictEqual(imgMsg.fileSize, bigImg.length);
+  assert(!imgMsg.fileData, 'الملف الكبير لا يجب أن يُبث داخل الرسالة');
+  const imgGot = await imgEv;
+  assert.strictEqual(imgGot.fileName, 'صورة-كبيرة.jpg', 'إشعار الصورة لم يصل الطبيب لحظيًا');
+  const dl = await fetch(base + '/api/hospital/messages/' + imgMsg.id + '/file',
+    { headers: { Authorization: 'Bearer ' + doc.token } });
+  assert.strictEqual(dl.status, 200, 'تنزيل الصورة للمستلم فشل');
+  assert(Buffer.from(await dl.arrayBuffer()).equals(bigImg), 'الصورة المنزلة لا تطابق المرسلة');
+  const vidBuf = Buffer.alloc(6 * 1024 * 1024 + 45, 9); // فيديو أكبر من الحد القديم
+  const vidMsg = await sendChunked(desk.token, docRow.id, 'فيديو.mp4', 'video/mp4', vidBuf);
+  const dlVid = await fetch(base + '/api/hospital/messages/' + vidMsg.id + '/file',
+    { headers: { Authorization: 'Bearer ' + doc.token } });
+  assert(Buffer.from(await dlVid.arrayBuffer()).equals(vidBuf), 'الفيديو المنزل لا يطابق المرسل');
+  const fileMsg = await sendChunked(doc.token, deskRow.id, 'ملف-كبير.zip', 'application/zip',
+    Buffer.alloc(5 * 1024 * 1024, 3));
+  assert.strictEqual(fileMsg.hasFile, true, 'ملف الطبيب الكبير لم يُرسل');
+  // طرف ثالث لا ينزّل ملف محادثة غيره، والمحادثة لا تحمل بيانات الملفات
+  const dlThird = await fetch(base + '/api/hospital/messages/' + imgMsg.id + '/file',
+    { headers: { Authorization: 'Bearer ' + adminToken } });
+  assert.strictEqual(dlThird.status, 404, 'طرف ثالث نزّل ملف محادثة غيره');
+  r = await call('/api/hospital/messages?with=' + deskRow.id, {}, doc.token);
+  assert(r.body.messages.every(m => !m.fileData), 'المحادثة تحمل بيانات ملفات ضخمة');
+  assert(r.body.messages.some(m => m.fileName === 'فيديو.mp4' && m.hasFile), 'الفيديو لا يظهر في المحادثة');
+  console.log('✅ مراسلة دون حد حجم: صورة وفيديو وملف >4MB من غير أدمن، تنزيل مطابق');
   r = await call('/api/hospital/messages/users');
   assert.strictEqual(r.status, 401, 'مراسلة دون دخول قُبلت');
   assert(page.includes('renderMessages') && page.includes('printGeneric'), 'واجهة المراسلة/طباعة المستندات غير موجودة');
