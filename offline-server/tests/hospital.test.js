@@ -33,6 +33,13 @@ async function main() {
   const adminToken = r.body.token;
   assert.strictEqual(r.body.user.role, 'admin');
 
+  assert.strictEqual(r.body.user.mustChange, true, 'إجبار تغيير كلمة المرور غير مفعّل');
+  // قبل التغيير: إدارة المستخدمين محظورة خادميًا
+  r = await call('/api/hospital/users', {}, adminToken);
+  assert.strictEqual(r.status, 403);
+  r = await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'Zahraa@2027', next: 'AdminNew@2027' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true, 'تغيير كلمة المرور فشل');
+
   // دون دخول لا وصول
   r = await call('/api/hospital/state');
   assert.strictEqual(r.status, 401);
@@ -51,6 +58,8 @@ async function main() {
   const doc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor123' }) })).body;
   const desk = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'desk1', password: 'desk1234' }) })).body;
   assert(doc.token && desk.token);
+  await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'doctor123', next: 'doctor456' }) }, doc.token);
+  await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'desk1234', next: 'desk5678' }) }, desk.token);
 
   // غير الأدمن لا يدير المستخدمين
   r = await call('/api/hospital/users', {}, doc.token);

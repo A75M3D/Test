@@ -13,7 +13,7 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}
 .btn{border:0;border-radius:12px;padding:10px 16px;font-weight:850;transition:.15s;background:var(--deep);color:#fff}
 .btn:hover{transform:translateY(-1px)}.btn-gold{background:linear-gradient(145deg,#ffffff,#bfdbfe);color:#0b3d91;border:1px solid rgba(255,255,255,.7)}
 .btn-light{background:#fff;color:var(--deep);border:1px solid var(--line)}.btn-red{background:rgba(255,255,255,.85);color:#0b3d91;border:1px solid rgba(11,61,145,.35)}
-.btn-sm{padding:7px 11px;border-radius:10px;font-size:13px}.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.btn-sm{padding:10px 13px;min-height:40px;border-radius:10px;font-size:13px}.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
 .field{width:100%;border:1px solid var(--line);background:rgba(255,255,255,.96);border-radius:12px;padding:11px 13px;outline:none;color:var(--ink)}
 .field:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(29,111,224,.2)}
 /* تسجيل الدخول */
@@ -52,7 +52,7 @@ main{padding:22px;min-width:0}
 .panel{background:rgba(255,255,255,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:21px;box-shadow:var(--shadow);padding:18px;margin-bottom:18px}
 .panel h3{margin:0 0 13px;font-size:19px}
 .toolbar{display:grid;grid-template-columns:2fr 1fr auto;gap:10px;margin-bottom:15px}
-table{width:100%;border-collapse:collapse;font-size:14px}
+.tblwrap{overflow:auto;-webkit-overflow-scrolling:touch}table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:start;color:var(--muted);font-size:12.5px;padding:9px 8px;border-bottom:2px solid var(--line);white-space:nowrap}
 td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:hover td{background:rgba(219,234,254,.55)}
@@ -61,7 +61,7 @@ tr:hover td{background:rgba(219,234,254,.55)}
 .empty{text-align:center;color:var(--muted);padding:42px 16px}.empty b{color:var(--ink);font-size:18px;display:block;margin-bottom:6px}
 .bars{display:grid;gap:9px}.bar-row{display:grid;grid-template-columns:130px 1fr 44px;gap:10px;align-items:center;font-size:13.5px;font-weight:750}
 .bar{height:13px;background:#dbeafe;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#1d6fe0,#0b3d91);border-radius:999px}
-dialog{border:0;border-radius:24px;padding:0;width:min(720px,calc(100% - 24px));box-shadow:0 30px 80px rgba(0,0,0,.3);max-height:92dvh}
+dialog{overflow-y:auto;border:0;border-radius:24px;padding:0;width:min(720px,calc(100% - 24px));box-shadow:0 30px 80px rgba(0,0,0,.3);max-height:92dvh}
 dialog::backdrop{background:rgba(8,42,102,.5);backdrop-filter:blur(4px)}
 .modal{padding:24px;background:rgba(255,255,255,.88);backdrop-filter:blur(20px)}.modal h2{margin:0 0 4px;font-size:25px}.modal p{color:var(--muted);margin:0}
 .form{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin-top:17px}
@@ -73,11 +73,13 @@ dialog::backdrop{background:rgba(8,42,102,.5);backdrop-filter:blur(4px)}
 @keyframes tin{from{transform:translateY(18px);opacity:0}}
 .menuBtn{display:none}
 /* تجاوب كامل: لابتوب واسع، تابلت، هاتف */
-@media(min-width:1500px){main{padding:30px 44px}.stats{grid-template-columns:repeat(8,1fr)}}
+@media(min-width:1500px){main{padding:30px 44px;max-width:1600px;margin:auto}.stats{grid-template-columns:repeat(8,1fr)}}
+@media(min-width:1024px) and (max-width:1499px){.stats{grid-template-columns:repeat(4,1fr)}}
+@media(min-width:600px) and (max-width:880px){.form{grid-template-columns:1fr 1fr}.toolbar{grid-template-columns:2fr 1fr auto}}
 @media(max-width:1180px){.layout{grid-template-columns:215px 1fr}main{padding:18px}.stats{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}}
 @media(max-width:880px){.layout{grid-template-columns:1fr}aside{position:fixed;inset-inline-start:0;top:0;width:min(280px,84vw);z-index:80;transform:translateX(105%);transition:.25s}
 aside.open{transform:none;box-shadow:0 0 60px rgba(0,0,0,.4)}.menuBtn{display:inline-block}main{padding:15px}.toolbar{grid-template-columns:1fr}.form{grid-template-columns:1fr}
-.tblwrap{overflow:auto;-webkit-overflow-scrolling:touch}table{min-width:620px}.topbar h2{font-size:23px}}
+table{min-width:620px}.topbar h2{font-size:23px}}
 @media(max-width:560px){main{padding:12px}.stats{grid-template-columns:repeat(2,1fr);gap:9px}.stat{padding:13px}.stat b{font-size:22px}
 .panel{padding:13px;border-radius:16px}.login-body{padding:20px}.login-head h1{font-size:28px}.bar-row{grid-template-columns:96px 1fr 38px}
 .toasts{inset-inline:12px;max-width:none}.btn{padding:10px 13px}nav button{padding:12px;font-size:15.5px}}
@@ -208,12 +210,13 @@ function toast(msg,err){const d=document.createElement('div');d.className='toast
 function setConn(txt,cls){const c=$('#conn');c.textContent=txt;c.className='conn '+cls;}
 
 /* الوضع المحلي (GitHub Pages دون سيرفر): بيانات في هذا الجهاز فقط */
+async function sha(t){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return 'sha:'+[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}catch{return 'plain:'+t;}}
 const localDB={
  get users(){return JSON.parse(localStorage.getItem('zahraa_local_users')||'null');},
  set users(v){localStorage.setItem('zahraa_local_users',JSON.stringify(v));},
  get data(){return JSON.parse(localStorage.getItem('zahraa_local_data')||'null');},
  set data(v){localStorage.setItem('zahraa_local_data',JSON.stringify(v));},
- seed(){if(!this.users)this.users=[{id:'u-admin',username:'admin',name:'مدير مستشفى الزهراء',role:'admin',password:'Zahraa@2027',active:true}];
+ seed(){if(!this.users)this.users=[{id:'u-admin',username:'admin',name:'مدير مستشفى الزهراء',role:'admin',password:'sha:e6b540bb224049c17d4dd90d1529d113e1ac6cb90a4a94d9cd3daa706fa63a3c',active:true}];
   if(!this.data){const d={};COLS.forEach(c=>d[c]=[]);d.departments=[{id:'dep-1',name:'الطوارئ'},{id:'dep-2',name:'الباطنية'},{id:'dep-3',name:'الجراحة العامة'},{id:'dep-4',name:'الأطفال'}];
   d.doctors=[{id:'doc-1',name:'د. سارة عبدالله',specialty:'باطنية',department:'الباطنية',status:'متاح'}];
   d.medicines=[{id:'med-1',name:'باراسيتامول 500mg',qty:500,price:50,unit:'قرص',low:50}];this.data=d;}}
@@ -235,7 +238,7 @@ $('#loginForm').addEventListener('submit',async e=>{
   await enterApp();
  }catch(err){
   if(err instanceof TypeError||err.status===404||err.status===405){ /* لا سيرفر (GitHub Pages): وضع محلي */
-   localDB.seed();const u=localDB.users.find(x=>x.username===username&&x.password===password&&x.active);
+   localDB.seed();const hp=await sha(password);const u=localDB.users.find(x=>x.username===username&&(x.password===hp||x.password===password)&&x.active);
    if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role]};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);localMode=true;state=localDB.data;await enterApp();}
    else showLoginErr('اسم المستخدم أو كلمة المرور غير صحيحة');
   }else showLoginErr(err.message);
@@ -447,9 +450,9 @@ window.editUser=function(id){
   if(id)payload.active=f.active.value==='1';
   try{
    if(localMode){localDB.seed();const users=localDB.users;
-    if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active});if(payload.password)x.password=payload.password;}
+    if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active});if(payload.password)x.password=await sha(payload.password);}
     else{if(users.some(y=>y.username===payload.username.toLowerCase()))throw new Error('اسم المستخدم موجود من قبل');
-     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:payload.password,active:true});}
+     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true});}
     localDB.users=users;
    }else if(id)await api('/users/'+id,{method:'PUT',body:JSON.stringify(payload)});
    else await api('/users',{method:'POST',body:JSON.stringify(payload)});
@@ -477,8 +480,8 @@ $('#passBtn').onclick=()=>{
   e.preventDefault();const f=e.target.elements;
   try{
    if(localMode){const users=localDB.users;const u=users.find(x=>x.id===me.id);
-    if(!u||u.password!==f.current.value)throw new Error('كلمة المرور الحالية غير صحيحة');
-    u.password=f.next.value;localDB.users=users;}
+    if(!u||(u.password!==(await sha(f.current.value))&&u.password!==f.current.value))throw new Error('كلمة المرور الحالية غير صحيحة');
+    u.password=await sha(f.next.value);localDB.users=users;}
    else await api('/change-password',{method:'POST',body:JSON.stringify({current:f.current.value,next:f.next.value})});
    $('#dlg').close();toast('✅ تغيّرت كلمة المرور');
   }catch(err){toast('⚠️ '+err.message,true);}

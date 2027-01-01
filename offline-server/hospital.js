@@ -106,6 +106,7 @@ function initHospital(app, io, db) {
   function applyOp(user, op) {
     user = q.userById.get(user.id); /* إعادة تحقق: المعطَّل أو المنزَّل دوره لا يكتب عبر سوكت قديم */
     if (!user || !user.active) return { ok: false, error: 'الحساب معطَّل — سجّل الدخول من جديد' };
+    if (user.must_change) return { ok: false, error: 'غيّر كلمة المرور الأولى أولًا' };
     if (!op || typeof op.opId !== 'string' || !op.opId) return { ok: false, error: 'عملية غير صالحة' };
     if (q.seenOp.get(op.opId)) return { ok: true, duplicate: true };
     const col = op.collection;
@@ -140,9 +141,11 @@ function initHospital(app, io, db) {
     const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const user = authUser(token);
     if (!user) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
+    if (user.must_change && !/\/(me|logout|change-password)$/.test(req.path))
+      return res.status(403).json({ ok: false, error: 'غيّر كلمة المرور الأولى أولًا', mustChange: true });
     req.hUser = user; next();
   };
-  const needAdmin = (req, res, next) => req.hUser.role === 'admin' ? next()
+  const needAdmin = (req, res, next) => req.hUser.must_change ? res.status(403).json({ ok: false, error: 'غيّر كلمة المرور الأولى أولًا' }) : req.hUser.role === 'admin' ? next()
     : res.status(403).json({ ok: false, error: 'هذا الإجراء لمدير النظام فقط' });
 
   app.post(base + '/login', (req, res) => {
@@ -181,7 +184,7 @@ function initHospital(app, io, db) {
     if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
-    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 0, new Date().toISOString());
+    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, new Date().toISOString());
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
     broadcast('h:users', { by: req.hUser.name });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
@@ -230,7 +233,7 @@ function initHospital(app, io, db) {
   /* ---------- Socket.IO namespace ---------- */
   ns.use((socket, next) => {
     const user = authUser(socket.handshake.auth && socket.handshake.auth.token);
-    if (!user) return next(new Error('unauthorized'));
+    if (!user || user.must_change) return next(new Error('unauthorized'));
     socket.hUser = user; next();
   });
   ns.on('connection', (socket) => {
