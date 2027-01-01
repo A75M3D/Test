@@ -8,6 +8,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 
 process.env.DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mall-')), 'test.db');
+process.env.HOSPITAL_ADMIN_PASSWORD = 'TestAdmin@2027'; // للاختبار فقط
 const { server, db, classifyInterface } = require('../server.js');
 
 async function main() {
@@ -64,7 +65,15 @@ async function main() {
   assert.strictEqual(classifyInterface('ccmni0', '10.196.220.232').kind, 'cellular');
   assert.strictEqual(classifyInterface('ap0', '192.168.43.1').kind, 'hotspot');
   assert.strictEqual(classifyInterface('swlan0', '192.168.10.1').kind, 'hotspot');
-  const info = await (await fetch(base + '/api/info')).json();
+  const unauthInfo = await fetch(base + '/api/info');
+  assert.strictEqual(unauthInfo.status, 401, '/api/info مكشوف دون دخول');
+  const loginRes = await (await fetch(base + '/api/hospital/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'TestAdmin@2027' }),
+  })).json();
+  const info = await (await fetch(base + '/api/info', {
+    headers: { Authorization: 'Bearer ' + loginRes.token },
+  })).json();
   assert.strictEqual(info.listening, '0.0.0.0');
   assert(Array.isArray(info.addresses), '/api/info لا يعرض الواجهات');
 

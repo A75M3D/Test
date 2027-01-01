@@ -236,7 +236,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <label><span data-reg="whatsapp">رقم واتساب</span><input class="field" id="rgWhatsapp" dir="ltr" inputmode="tel" placeholder="+2499xxxxxxxx"></label>
       <label><span data-reg="call">رقم المكالمات</span><input class="field" id="rgCall" dir="ltr" inputmode="tel" placeholder="+2499xxxxxxxx"></label>
       <label><span data-reg="role">الدور المطلوب</span><select class="field" id="rgRole"></select></label>
-      <label><span data-reg="password">كلمة المرور</span><input class="field" id="rgPass" type="password" required autocomplete="new-password" placeholder="6 أحرف على الأقل"></label>
+      <label><span data-reg="password">كلمة المرور</span><input class="field" id="rgPass" type="password" required autocomplete="new-password" placeholder="8 أحرف على الأقل"></label>
       <label><span data-reg="confirm">تأكيد كلمة المرور</span><input class="field" id="rgPass2" type="password" required autocomplete="new-password" placeholder="••••••••"></label>
       <button class="btn btn-gold" style="padding:14px;font-size:17px" id="registerBtn">إرسال طلب الانضمام</button>
       <button type="button" class="btn btn-light" id="showLoginBtn">رجوع لتسجيل الدخول</button>
@@ -260,7 +260,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
-      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — ملفات بأي حجم لكل المستخدمين</div>
+      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — فحص أمني شامل وإصلاحات</div>
     </div>
   </aside>
   <main>
@@ -294,7 +294,11 @@ const ROLES={admin:'مدير النظام',doctor:'طبيب',nurse:'ممرض',ph
 const COLS=['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
 let token=localStorage.getItem('zahraa_token')||'', me=null, writeCols=[], socket=null, localMode=false, soundOn=localStorage.getItem('zahraa_sound')!=='0';
 let state={}; COLS.forEach(c=>state[c]=[]);
-let queue=JSON.parse(localStorage.getItem('zahraa_queue')||'[]');
+let queueStore=(()=>{try{const v=JSON.parse(localStorage.getItem('zahraa_queue')||'null');
+ if(Array.isArray(v))return {u:'',ops:v};if(v&&Array.isArray(v.ops))return v;}catch{}return {u:'',ops:[]};})();
+let queue=queueStore.ops;
+function saveQueue(){queueStore.ops=queue;if(me&&queue.length)queueStore.u=me.id;
+ localStorage.setItem('zahraa_queue',JSON.stringify(queueStore));}
 let page='dashboard', searchQ='', filterQ='';
 let branding={avatar:localStorage.getItem('zahraa_brand_avatar')||'',sounds:JSON.parse(localStorage.getItem('zahraa_sounds')||'{}')};
 
@@ -450,7 +454,10 @@ function readPhoto(file,size=384){
 }
 
 /* الوضع المحلي (GitHub Pages دون سيرفر): بيانات في هذا الجهاز فقط */
-async function sha(t){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return 'sha:'+[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}catch{return 'plain:'+t;}}
+async function sha(t){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return 'sha:'+[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
+ catch{let h1=0x811c9dc5,h2=0x01000193;const str='zahraa-local:'+t;
+  for(let r=0;r<5000;r++)for(let i=0;i<str.length;i++){h1=Math.imul(h1^str.charCodeAt(i),0x01000193);h2=Math.imul(h2+str.charCodeAt(i)+r,0x85ebca6b);}
+  return 'js:'+(h1>>>0).toString(16)+(h2>>>0).toString(16);}}
 const localDB={
  get users(){return JSON.parse(localStorage.getItem('zahraa_local_users')||'null');},
  set users(v){localStorage.setItem('zahraa_local_users',JSON.stringify(v));},
@@ -482,7 +489,7 @@ $('#registerForm').addEventListener('submit',async e=>{
   specialty:$('#rgSpecialty').value.trim(),whatsapp:$('#rgWhatsapp').value.trim(),callPhone:$('#rgCall').value.trim(),
   role:$('#rgRole').value,password:$('#rgPass').value};
  if(payload.password!==$('#rgPass2').value){showRegisterErr(L('كلمتا المرور غير متطابقتين','Passwords do not match'));return;}
- if(payload.password.length<6){showRegisterErr(L('كلمة المرور 6 أحرف على الأقل','Password must be at least 6 characters'));return;}
+ if(payload.password.length<8){showRegisterErr(L('كلمة المرور 8 أحرف على الأقل','Password must be at least 8 characters'));return;}
  btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+L('جاري إرسال الطلب…','Sending request…');
  const done=msg=>{const ok=$('#registerOk');ok.textContent='✅ '+msg;ok.style.display='block';chime('success');
   $('#rgPass').value='';$('#rgPass2').value='';
@@ -596,23 +603,30 @@ function applyLocal(col,action,item){
 async function sendOp(op){
  if(localMode){applyLocal(op.collection,op.action,op.item||{id:op.itemId});buildNav();render();return {ok:true};}
  if(socket&&socket.connected){
-  return new Promise(res=>socket.emit('h:op',op,r=>res(r||{ok:false,error:'لا رد من السيرفر'})));
+  const r=await new Promise(res=>{const t=setTimeout(()=>res(null),15000);
+   socket.emit('h:op',op,ack=>{clearTimeout(t);res(ack||{ok:false,error:'لا رد من السيرفر'});});});
+  if(r)return r;
+  queue.push(op);saveQueue();applyLocal(op.collection,op.action,op.item||{id:op.itemId});buildNav();render();
+  toast('🟠 تأخر رد السيرفر — حُفظت العملية وستُرسل تلقائيًا');return {ok:true,queued:true};
  }
  try{return await api('/op',{method:'POST',body:JSON.stringify(op)});}
  catch(e){if(e.status)return {ok:false,error:e.message}; /* رفض السيرفر لا يدخل الطابور */
-  queue.push(op);localStorage.setItem('zahraa_queue',JSON.stringify(queue));
+  queue.push(op);saveQueue();
   applyLocal(op.collection,op.action,op.item||{id:op.itemId});buildNav();render();
   toast('🟠 لا اتصال — حُفظت العملية وستُرسل تلقائيًا عند الرجوع');return {ok:true,queued:true};}
 }
 async function flushQueue(){
- if(localMode||!queue.length)return;
- const pending=queue.slice();queue=[];localStorage.removeItem('zahraa_queue');
- for(const op of pending){try{await api('/op',{method:'POST',body:JSON.stringify(op)});}catch(e){if(!e.status)queue.push(op);}}
- localStorage.setItem('zahraa_queue',JSON.stringify(queue));
- if(!queue.length&&pending.length)toast('✅ أُرسلت العمليات المحفوظة للسيرفر');
+ if(localMode||!queue.length||!me)return;
+ if(queueStore.u&&queueStore.u!==me.id)return; /* طابور مستخدم آخر على هذا الجهاز: لا يُرسل بحسابك */
+ const pending=queue.slice();queue=[];let rejected=0;
+ for(const op of pending){try{await api('/op',{method:'POST',body:JSON.stringify(op)});}
+  catch(e){if(!e.status)queue.push(op);else rejected++;}}
+ saveQueue();
+ if(rejected)toast('⚠️ رفض السيرفر '+rejected+' عملية محفوظة (صلاحية أو بيانات) — راجع القسم المعني',true);
+ else if(!queue.length&&pending.length)toast('✅ أُرسلت العمليات المحفوظة للسيرفر');
 }
 $('#logoutBtn').onclick=async()=>{try{if(!localMode)await api('/logout',{method:'POST'});}catch{}
- token='';localStorage.removeItem('zahraa_token');localStorage.removeItem('zahraa_queue');if(socket)socket.disconnect();location.reload();};
+ token='';localStorage.removeItem('zahraa_token');saveQueue();if(socket)socket.disconnect();location.reload();};
 $('#msgBtnTop').onclick=openMessages;$('#msgBtnSide').onclick=openMessages;
 window._announcements=[];
 async function loadAnnouncements(){
@@ -625,6 +639,12 @@ async function loadAnnouncements(){
 function showAnnouncement(a){
  window._announcements=[a,...(window._announcements||[]).filter(x=>x.id!==a.id)];
  chime('message');
+ const dlg=$('#dlg');
+ if(dlg.open&&dlg.querySelector('form')){ /* لا تقاطع تحرير سجل: تنبيه الآن والعرض بعد الإغلاق */
+  toast('📢 إشعار عام جديد: '+a.title+' — تجده في قسم المراسلة');
+  if(page==='messages')renderMessages(true);
+  return;
+ }
  $('#dlgBody').innerHTML=`<h2>📢 ${esc(a.title)}</h2>
   <p>${L('إشعار عام من','Announcement from')} ${esc(a.fromName||'')} • ${esc(String(a.createdAt||'').slice(0,16).replace('T',' '))}</p>
   <div class="panel" style="white-space:pre-wrap;line-height:2;font-size:16px">${esc(a.body||'')}</div>
@@ -775,7 +795,7 @@ async function renderDevices(){
  clearInterval(devicesTimer);
  if(!$('#joinUrl'))$('#content').innerHTML=`<div class="panel"><div class="empty"><b>${L('جاري تجهيز رابط الانضمام…','Preparing the join link…')}</b></div></div>`;
  let info=null;
- if(!localMode){try{const r=await fetch('/api/info');if(r.ok)info=await r.json();}catch{}}
+ if(!localMode){try{const r=await fetch('/api/info',{headers:{Authorization:'Bearer '+token}});if(r.ok)info=await r.json();}catch{}}
  window._devicesBusy=false;
  if(page!=='devices')return;
  const originOk=!localMode&&!/^(localhost|127\.)/.test(location.hostname);
@@ -906,7 +926,7 @@ window.editUser=function(id){
   <label><span>${L('رقم واتساب','WhatsApp number')}</span><input class="field" name="whatsapp" dir="ltr" inputmode="tel" value="${esc(u.whatsapp||'')}" placeholder="+2499xxxxxxxx"></label>
   <label><span>${L('رقم المكالمات','Call number')}</span><input class="field" name="callPhone" dir="ltr" inputmode="tel" value="${esc(u.callPhone||'')}" placeholder="+2499xxxxxxxx"></label>
   <label><span>الدور</span><select class="field" name="role">${Object.entries(ROLES).map(([r,l])=>`<option value="${r}" ${u.role===r?'selected':''}>${l}</option>`).join('')}</select></label>
-  <label><span>${id?'كلمة مرور جديدة (اتركها فارغة للإبقاء)':'كلمة المرور'}</span><input class="field" name="password" type="password" ${id?'':'required'} placeholder="6 أحرف على الأقل"></label>
+  <label><span>${id?'كلمة مرور جديدة (اتركها فارغة للإبقاء)':'كلمة المرور'}</span><input class="field" name="password" type="password" ${id?'':'required'} placeholder="8 أحرف على الأقل"></label>
   <div class="wide photo-pick"><div class="avatar lg" id="userPhotoPrev">${avatarInner(u.avatar,u.name||'؟')}</div>
    <div style="flex:1"><b>${L('صورة البروفايل','Profile photo')}</b>
    <div class="hint">${L('يضيفها الأدمن وتظهر للمستخدم في كل الأقسام وكل التطبيق فورًا.','Set by the admin and shown for this user across every section instantly.')}</div>
@@ -932,7 +952,7 @@ window.editUser=function(id){
    if(localMode){localDB.seed();const users=localDB.users;
     if(id===me.id&&(payload.role!=='admin'||payload.active===false))throw new Error('لا تستطيع تعطيل حسابك أو إنزال صلاحيتك');
     if(!id&&!/^[a-z0-9_.-]{3,32}$/.test(payload.username.trim().toLowerCase()))throw new Error('اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل');
-    if(payload.password&&payload.password.length<6)throw new Error('كلمة المرور 6 أحرف على الأقل');
+    if(payload.password&&payload.password.length<8)throw new Error('كلمة المرور 8 أحرف على الأقل');
     if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});if(photoChanged)x.avatar=photoData;if(x.id===me.id){Object.assign(me,{avatar:x.avatar||'',name:x.name,specialty:x.specialty,whatsapp:x.whatsapp,callPhone:x.callPhone});applyMeAvatar();}if(payload.password)x.password=await sha(payload.password);}
     else{if(users.some(y=>y.username===payload.username.toLowerCase()))throw new Error('اسم المستخدم موجود من قبل');
      users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,status:'approved',avatar:photoData,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});}
@@ -1025,7 +1045,7 @@ $('#passBtn').onclick=()=>{
  $('#dlgBody').innerHTML=`<h2>تغيير كلمة المرور</h2><p>لحسابك الحالي: ${esc(me.username)}</p>
  <form class="form" id="passForm">
   <label class="wide"><span>كلمة المرور الحالية</span><input class="field" name="current" type="password" required></label>
-  <label class="wide"><span>كلمة المرور الجديدة</span><input class="field" name="next" type="password" required placeholder="6 أحرف على الأقل"></label>
+  <label class="wide"><span>كلمة المرور الجديدة</span><input class="field" name="next" type="password" required placeholder="8 أحرف على الأقل"></label>
   <div class="modal-actions wide"><button class="btn btn-gold" style="flex:1;padding:13px">تغيير</button>
   <button type="button" class="btn btn-light" onclick="document.querySelector('#dlg').close()">إلغاء</button></div></form>`;
  $('#dlg').showModal();
@@ -1034,9 +1054,11 @@ $('#passBtn').onclick=()=>{
   try{
    if(localMode){const users=localDB.users;const u=users.find(x=>x.id===me.id);
     if(!u||(u.password!==(await sha(f.current.value))&&u.password!==f.current.value))throw new Error('كلمة المرور الحالية غير صحيحة');
-    if(String(f.next.value).length<6)throw new Error('كلمة المرور الجديدة 6 أحرف على الأقل');
+    if(String(f.next.value).length<8)throw new Error('كلمة المرور الجديدة 8 أحرف على الأقل');
+    if(f.next.value===f.current.value)throw new Error('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
     u.password=await sha(f.next.value);u.mustChange=false;me.mustChange=false;localDB.users=users;}
-   else await api('/change-password',{method:'POST',body:JSON.stringify({current:f.current.value,next:f.next.value})});
+   else{await api('/change-password',{method:'POST',body:JSON.stringify({current:f.current.value,next:f.next.value})});
+    if(me.mustChange){me.mustChange=false;$('#dlg').close();toast('✅ تغيّرت كلمة المرور — النظام جاهز الآن');await enterApp();return;}}
    $('#dlg').close();toast('✅ تغيّرت كلمة المرور');
   }catch(err){toast('⚠️ '+err.message,true);}
  };
@@ -1052,7 +1074,7 @@ function saveLocalMsgs(v){localStorage.setItem('zahraa_local_msgs',JSON.stringif
 async function fetchChatUsers(){
  if(localMode){localDB.seed();
   const msgs=localMsgs();
-  return localDB.users.filter(u=>u.active&&u.id!==me.id).map(u=>({id:u.id,username:u.username,name:u.name,role:u.role,
+  return localDB.users.filter(u=>u.active&&(u.status||'approved')==='approved'&&u.id!==me.id).map(u=>({id:u.id,username:u.username,name:u.name,role:u.role,
    roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',unread:msgs.filter(m=>m.toId===me.id&&m.fromId===u.id&&!m.readAt).length}));}
  const r=await api('/messages/users');return r.users;
 }
@@ -1085,11 +1107,13 @@ async function msgFileBlob(m){
 }
 window.loadMediaPreview=async function(btn,id,kind){
  btn.disabled=true;btn.textContent='⏳ '+L('جاري التحميل…','Loading…');
- try{const blob=await msgFileBlob({id});const el=document.createElement(kind);
-  el.controls=true;el.style.maxWidth='100%';el.style.borderRadius='14px';
-  el.src=URL.createObjectURL(blob);btn.replaceWith(el);el.play().catch(()=>{});}
+ try{const blob=await msgFileBlob({id});const el=document.createElement(kind==='image'?'img':kind);
+  if(kind!=='image')el.controls=true;
+  el.style.maxWidth='100%';el.style.borderRadius='14px';
+  el.src=URL.createObjectURL(blob);btn.replaceWith(el);if(el.play)el.play().catch(()=>{});}
  catch(e){btn.disabled=false;toast('⚠️ '+e.message,true);}
 };
+window.addEventListener('afterprint',()=>{const pa=$('#printArea');if(pa)pa.innerHTML='';});
 window.downloadMsgFile=async function(id,name){
  try{const blob=await msgFileBlob({id});const url=URL.createObjectURL(blob);
   const a=document.createElement('a');a.href=url;a.download=name||'file';a.click();
@@ -1109,7 +1133,9 @@ function msgBubble(m){
  let file='';
  if(m.hasFile||m.fileData){
   const t=m.fileType||'';
-  const preview=/^image\//.test(t)?`<img data-file-preview="${esc(m.id)}" alt="${esc(m.fileName)}">`
+  const preview=/^image\//.test(t)?((m.fileSize||0)>3*1048576
+    ?`<button type="button" class="btn btn-light" style="display:block;margin:6px 0" onclick="loadMediaPreview(this,'${esc(m.id)}','image')">🖼️ ${L('عرض الصورة','View image')} (${fileSizeTxt(m.fileSize||0)})</button>`
+    :`<img data-file-preview="${esc(m.id)}" alt="${esc(m.fileName)}">`)
    :/^video\//.test(t)?`<button type="button" class="btn btn-light" style="display:block;margin:6px 0" onclick="loadMediaPreview(this,'${esc(m.id)}','video')">▶ ${L('تشغيل الفيديو','Play video')} (${fileSizeTxt(m.fileSize||0)})</button>`
    :/^audio\//.test(t)?`<button type="button" class="btn btn-light" style="display:block;margin:6px 0" onclick="loadMediaPreview(this,'${esc(m.id)}','audio')">▶ ${L('تشغيل الصوت','Play audio')} (${fileSizeTxt(m.fileSize||0)})</button>`:'';
   file=preview+

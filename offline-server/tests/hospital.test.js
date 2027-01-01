@@ -9,6 +9,7 @@ const { randomUUID } = require('crypto');
 const { io: ioClient } = require('socket.io-client');
 
 process.env.DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'zahraa-')), 'test.db');
+process.env.HOSPITAL_ADMIN_PASSWORD = 'Zahraa@2027'; // للاختبار فقط — الإنتاج يولّد كلمة عشوائية تُطبع في الكونسول
 const { server } = require('../server.js');
 
 async function main() {
@@ -281,6 +282,65 @@ async function main() {
   assert(r.body.announcements.some(a => a.title === 'اجتماع الكادر'), 'الإشعار العام غير محفوظ في السجل');
   assert(page.includes('announceBtn') && page.includes('h:announcement') && page.includes('msgBtnTop'),
     'واجهة الإشعار العام وزر المراسلة البارز غير موجودة');
+  /* ===== اختبارات الفحص الأمني الشامل 2027-01-01 ===== */
+  // تغيير كلمة المرور إلى نفسها مرفوض
+  r = await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'doctor456', next: 'doctor456' }) }, doc.token);
+  assert.strictEqual(r.status, 400, 'تغيير كلمة المرور إلى نفسها قُبل');
+  // حد محاولات الدخول
+  let lastStatus = 0;
+  for (let i = 0; i < 9; i++) {
+    r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'ratelimit-user', password: 'wrong-' + i }) });
+    lastStatus = r.status;
+  }
+  assert.strictEqual(lastStatus, 429, 'لا حد لمحاولات الدخول');
+  // معلومات الشبكة للمصادقين فقط + ترويسات أمان
+  let raw = await fetch(base + '/api/info');
+  assert.strictEqual(raw.status, 401, '/api/info مكشوف دون دخول');
+  raw = await fetch(base + '/api/info', { headers: { Authorization: 'Bearer ' + adminToken } });
+  assert.strictEqual(raw.status, 200, '/api/info لا يعمل بعد الدخول');
+  raw = await fetch(base + '/hospital.html');
+  assert.strictEqual(raw.headers.get('x-frame-options'), 'DENY', 'ترويسة منع التأطير غائبة');
+  assert(!raw.headers.get('x-powered-by'), 'X-Powered-By ما زال ظاهرًا');
+  // CORS لا يعكس أصلًا غريبًا
+  raw = await fetch(base + '/socket.io/?EIO=4&transport=polling', { headers: { Origin: 'https://evil.example' } });
+  assert(raw.headers.get('access-control-allow-origin') !== 'https://evil.example', 'CORS يعكس أي أصل');
+  // ملف صفر بايت: يُرسل ويُنزَّل
+  const deskRow2 = (await call("/api/hospital/messages/users", {}, doc.token)).body.users.find(u => u.username === 'desk1');
+  r = await call('/api/hospital/messages/upload/start', { method: 'POST', body: JSON.stringify({ toId: deskRow.id, fileName: 'فارغ.txt', fileType: 'text/plain', fileSize: 0, totalChunks: 1 }) }, doc.token);
+  assert.strictEqual(r.body.ok, true, 'بدء إرسال ملف فارغ فشل');
+  const emptyUp = r.body.uploadId;
+  r = await call('/api/hospital/messages/upload/chunk', { method: 'POST', body: JSON.stringify({ uploadId: emptyUp, index: 0, data: '' }) }, doc.token);
+  assert.strictEqual(r.body.ok, true, 'قطعة الملف الفارغ رُفضت');
+  r = await call('/api/hospital/messages/upload/complete', { method: 'POST', body: JSON.stringify({ uploadId: emptyUp }) }, doc.token);
+  assert.strictEqual(r.body.ok, true, 'إتمام الملف الفارغ فشل');
+  raw = await fetch(base + '/api/hospital/messages/' + r.body.message.id + '/file', { headers: { Authorization: 'Bearer ' + doc.token } });
+  assert.strictEqual(raw.status, 200, 'تنزيل الملف الفارغ فشل');
+  assert.strictEqual((await raw.arrayBuffer()).byteLength, 0);
+  // active:0 يعطّل ويقطع الجلسة فعلًا
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'temp1', name: 'مؤقت', role: 'nurse', password: 'temp1234' }) }, adminToken);
+  const tempRow = r.body.user;
+  const temp = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'temp1', password: 'temp1234' }) })).body;
+  await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'temp1234', next: 'temp5678' }) }, temp.token);
+  r = await call('/api/hospital/users/' + tempRow.id, { method: 'PUT', body: JSON.stringify({ active: 0 }) }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  r = await call('/api/hospital/me', {}, temp.token);
+  assert.strictEqual(r.status, 401, 'جلسة المعطَّل بـactive:0 ما زالت حية');
+  // إعادة تعيين الأدمن تفرض تغيير كلمة المرور
+  r = await call('/api/hospital/users/' + tempRow.id, { method: 'PUT', body: JSON.stringify({ active: true, password: 'reset1234' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'temp1', password: 'reset1234' }) });
+  assert.strictEqual(r.body.user.mustChange, true, 'إعادة تعيين الأدمن لا تفرض تغيير كلمة المرور');
+  // تغيير كلمة المرور يلغي الجلسات الأخرى
+  const docA = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor456' }) })).body;
+  const docB = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'doctor1', password: 'doctor456' }) })).body;
+  r = await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'doctor456', next: 'doctor789' }) }, docA.token);
+  assert.strictEqual(r.body.ok, true);
+  r = await call('/api/hospital/me', {}, docB.token);
+  assert.strictEqual(r.status, 401, 'جلسة أخرى بقيت حية بعد تغيير كلمة المرور');
+  r = await call('/api/hospital/me', {}, docA.token);
+  assert.strictEqual(r.body.ok, true, 'جلسة صاحب التغيير انقطعت بالخطأ');
+  console.log('✅ اختبارات أمنية: حد محاولات، جلسات، ترويسات، CORS، ملف فارغ، تعطيل، فرض تغيير');
+
   sAdmin.disconnect();
 
   sDoc.disconnect(); sDesk.disconnect();

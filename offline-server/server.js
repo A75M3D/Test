@@ -13,6 +13,7 @@ const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'city-mall.db');
 
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL');
+try { db.exec('PRAGMA auto_vacuum = INCREMENTAL'); } catch {}
 function transaction(fn){ return (...args)=>{ db.exec('BEGIN'); try{ const r=fn(...args); db.exec('COMMIT'); return r; }catch(e){ db.exec('ROLLBACK'); throw e; } }; }
 db.exec(`
 CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, qty REAL NOT NULL DEFAULT 0, data TEXT NOT NULL);
@@ -118,13 +119,46 @@ const importInitial = transaction((payload) => {
 });
 
 const app = express();
-/* لا حد لحجم الصور/الملفات بأمر الباشمهندس أحمد؛ الملفات الكبيرة في المراسلة تُرسل متقطعة أصلًا */
+app.disable('x-powered-by');
+/* ترويسات أمان: لا تأطير، لا تخمين نوع محتوى، لا تسريب مرجع */
+app.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'DENY');
+  res.set('Content-Security-Policy', "frame-ancestors 'none'");
+  res.set('Referrer-Policy', 'no-referrer');
+  next();
+});
+/* تحقق جلسة المستشفى قبل قراءة جسم الطلب: طلب غير مصادق بجسم عملاق
+   يُرفض قبل أن يستهلك ذاكرة الهاتف. المسارات العامة: دخول/تسجيل/هوية. */
+const crypto = require('crypto');
+function hospitalAuthed(req) {
+  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token) return false;
+  try {
+    const th = crypto.createHash('sha256').update(token).digest('hex');
+    const row = db.prepare(`SELECT u.active, u.status FROM h_sessions s JOIN h_users u ON u.id = s.user_id WHERE s.token = ?`).get(th);
+    return !!row && !!row.active && (row.status || 'approved') === 'approved';
+  } catch { return false; }
+}
+app.use('/api/hospital', (req, res, next) => {
+  if (/^\/(login|register|branding)$/.test(req.path)) return next();
+  if (!hospitalAuthed(req)) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
+  next();
+});
+/* حدود جسم للمسارات النصية الصغيرة فقط — لا حد لحجم الصور/الملفات بأمر
+   الباشمهندس أحمد: ملفات المراسلة بأي حجم تمر متقطعة، والصور/الأصوات كما هي */
+app.use(['/api/hospital/login', '/api/hospital/register', '/api/hospital/change-password'], express.json({ limit: '64kb' }));
+app.use('/api/hospital/messages/upload/chunk', express.json({ limit: '1mb' }));
+app.use('/api/hospital/op', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: Infinity }));
-app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
 app.use(express.static(path.join(__dirname, 'public'),{etag:false,lastModified:false}));
 app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server', version: 5, products: q.countProducts.get().n }));
 app.get('/api/state', (req, res) => res.json(state()));
-app.get('/api/info', (req, res) => res.json(serverInfo()));
+app.get('/api/info', (req, res) => {
+  if (!hospitalAuthed(req)) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
+  res.json(serverInfo());
+});
 app.post('/api/op', (req, res) => {
   const r = applyOp(req.body);
   if (r.ok && !r.duplicate) io.emit('state', state());
@@ -132,7 +166,17 @@ app.post('/api/op', (req, res) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: true }, maxHttpBufferSize: 1024 * 1024 * 1024 });
+/* CORS للشبكة المحلية فقط: أصل خاص/محلي أو بلا أصل — لا عكس لأي موقع */
+const lanOrigin = (origin, cb) => {
+  if (!origin) return cb(null, true);
+  try {
+    const h = new URL(origin).hostname;
+    const priv = h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) ||
+      /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /\.local$/.test(h);
+    return cb(null, priv);
+  } catch { return cb(null, false); }
+};
+const io = new Server(server, { cors: { origin: lanOrigin }, maxHttpBufferSize: 32 * 1024 * 1024 });
 
 /* مستشفى الزهراء على نفس السيرفر والقاعدة: /hospital.html + /api/hospital */
 const { initHospital } = require('./hospital.js');
@@ -194,7 +238,7 @@ function lanAddresses() {
 
 function serverInfo() {
   const addresses = lanAddresses();
-  const recommended = addresses.find(a => a.kind === 'hotspot' || a.kind === 'wifi' || a.kind === 'gateway') || null;
+  const recommended = addresses.find(a => ['hotspot', 'wifi', 'gateway', 'ethernet', 'usb'].includes(a.kind)) || null;
   return { ok: true, app: 'city-mall-offline-server', version: 5, port: PORT,
            listening: '0.0.0.0', addresses,
            recommendedUrl: recommended ? recommended.url : null,
@@ -212,6 +256,12 @@ function printAddresses() {
     console.log(`👉 الهاتف التاني يتصل بنقطة اتصال هذا الهاتف ويفتح: ${info.recommendedUrl}`);
   return info;
 }
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err && err.type === 'entity.too.large' ? 413 : 400;
+  res.status(status).json({ ok: false, error: status === 413 ? 'الطلب كبير جدًا' : 'طلب غير صالح' });
+});
 
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {

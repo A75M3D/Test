@@ -146,12 +146,12 @@ function card(p){
  const [st,label]=state(p),d=daysTo(p.expiry);
  const alert=d!==null&&d<0?`<div class="alert red">انتهت الصلاحية منذ ${Math.abs(d)} يوم</div>`:d!==null&&d<=30?`<div class="alert">قريب الانتهاء: باقي ${d} يوم</div>`:st==='low'?`<div class="alert">تنبيه: وصل المخزون إلى حد ${money(p.low)} ${esc(p.unit||'')}</div>`:st==='out'?`<div class="alert red">غير متوفر حاليًا على الرف</div>`:'';
  return `<article class="card">
-  <div class="visual">${p.image?`<img src="${p.image}" alt="${esc(p.name)}">`:`<div class="glyph">${esc(p.icon||'🛒')}</div>`}<span class="badge ${st}">${label}</span></div>
+  <div class="visual">${p.image?`<img src="${esc(p.image)}" alt="${esc(p.name)}">`:`<div class="glyph">${esc(p.icon||'🛒')}</div>`}<span class="badge ${st}">${label}</span></div>
   <div class="body"><div><div class="name">${esc(p.name)}</div><div class="cat">${esc(p.category)} · ${esc(p.shelf)}</div></div>
   <div class="price-row"><div class="price">${money(p.price)} <small>جنيه / ${esc(p.unit||'وحدة')}</small></div><div class="qty">${money(p.qty)} ${esc(p.unit||'')}</div></div>
   <div class="details"><span>الباركود</span><b class="ltr">${esc(p.barcode||'—')}</b><span>تاريخ الانتهاء</span><b class="ltr">${esc(p.expiry||'—')}</b><span>حد التنبيه</span><b>${money(p.low)} ${esc(p.unit||'')}</b><span>الحالة</span><b>${label}</b></div>
   ${alert}
-  <div class="actions"><button class="sell" data-sell="${p.id}" ${Number(p.qty)<=0?'disabled':''}>بيع سريع</button><button data-edit="${p.id}">تعديل</button><button class="del" data-del="${p.id}">حذف</button></div></div></article>`;
+  <div class="actions"><button class="sell" data-sell="${esc(p.id)}" ${Number(p.qty)<=0?'disabled':''}>بيع سريع</button><button data-edit="${esc(p.id)}">تعديل</button><button class="del" data-del="${esc(p.id)}">حذف</button></div></div></article>`;
 }
 function render(){
  fillFilters();
