@@ -178,7 +178,12 @@ function initHospital(app, io, db) {
     whatsapp: body.whatsapp !== undefined ? (String(body.whatsapp).trim() ? cleanPhone(body.whatsapp) || 'INVALID' : '') : (cur.whatsapp || ''),
     callPhone: body.callPhone !== undefined ? (String(body.callPhone).trim() ? cleanPhone(body.callPhone) || 'INVALID' : '') : (cur.call_phone || ''),
   });
-  const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '' }; };
+  const SOUND_KINDS = ['notify', 'message', 'login', 'success', 'error'];
+  const SOUND_PRESETS = ['default', 'bell', 'soft', 'digital', 'classic'];
+  const validSound = v => v === '' || SOUND_PRESETS.includes(v) ||
+    (typeof v === 'string' && v.length <= 2500000 && /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac);base64,[A-Za-z0-9+/=]+$/.test(v));
+  const sounds = () => { try { const r = q.getSetting.get('hospital_sounds'); const o = r ? JSON.parse(r.value) : {}; const out = {}; SOUND_KINDS.forEach(k => out[k] = validSound(o[k] || '') ? (o[k] || '') : ''); return out; } catch { return {}; } };
+  const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '', sounds: sounds() }; };
   /* صورة بروفايل المستشفى: تُقرأ قبل الدخول، ويغيّرها الأدمن فقط */
   app.get(base + '/branding', (req, res) => res.json({ ok: true, ...branding() }));
   app.put(base + '/branding', needAuth, needAdmin, (req, res) => {
@@ -186,8 +191,18 @@ function initHospital(app, io, db) {
     if (!validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة غير صالحة أو كبيرة جدًا' });
     q.setSetting.run('hospital_avatar', avatar);
     audit(req.hUser, 'branding.avatar', avatar ? 'set' : 'removed');
-    broadcast('h:branding', { avatar, by: req.hUser.name });
-    res.json({ ok: true, avatar });
+    broadcast('h:branding', { avatar, sounds: sounds(), by: req.hUser.name });
+    res.json({ ok: true, avatar, sounds: sounds() });
+  });
+  /* أصوات الإشعارات والرسائل والدخول: الأدمن يختار أو يرفع، وتتزامن لكل الأجهزة */
+  app.put(base + '/sounds', needAuth, needAdmin, (req, res) => {
+    const input = (req.body || {}).sounds || {};
+    const out = {};
+    for (const k of SOUND_KINDS) { const v = input[k] === undefined ? '' : input[k]; if (!validSound(v)) return res.status(400).json({ ok: false, error: 'ملف صوت غير صالح أو كبير جدًا: ' + k }); out[k] = v; }
+    q.setSetting.run('hospital_sounds', JSON.stringify(out));
+    audit(req.hUser, 'branding.sounds', SOUND_KINDS.filter(k => out[k]).join(',') || 'default');
+    broadcast('h:branding', { avatar: branding().avatar, sounds: out, by: req.hUser.name });
+    res.json({ ok: true, sounds: out });
   });
   app.post(base + '/login', (req, res) => {
     const { username, password } = req.body || {};

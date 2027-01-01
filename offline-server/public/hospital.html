@@ -229,6 +229,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <div class="who-row"><div class="avatar" id="sideAvatar">✚</div><div><div class="who" id="whoName"></div><div class="role" id="whoRole"></div><div class="user-meta" id="whoMeta"></div><div id="whoContact"></div></div></div>
       <button class="btn btn-light btn-sm" id="langBtn">English</button><button class="btn btn-light btn-sm" id="soundBtn">🔔 الصوت: يعمل</button>
       <button class="btn btn-light btn-sm" id="photoBtn" style="display:none">🖼️ صورة بروفايل المستشفى</button>
+      <button class="btn btn-light btn-sm" id="soundsBtn" style="display:none">🎵 تغيير الأصوات</button>
       <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
@@ -267,7 +268,7 @@ let token=localStorage.getItem('zahraa_token')||'', me=null, writeCols=[], socke
 let state={}; COLS.forEach(c=>state[c]=[]);
 let queue=JSON.parse(localStorage.getItem('zahraa_queue')||'[]');
 let page='dashboard', searchQ='', filterQ='';
-let branding={avatar:localStorage.getItem('zahraa_brand_avatar')||''};
+let branding={avatar:localStorage.getItem('zahraa_brand_avatar')||'',sounds:JSON.parse(localStorage.getItem('zahraa_sounds')||'{}')};
 
 /* تعريف الأقسام: الحقول والأعمدة */
 const F=(k,label,type='text',opts)=>({k,label,type,opts});
@@ -331,12 +332,17 @@ let audioCtx=null;
 document.addEventListener('pointerdown',()=>{if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();}catch{}}if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();},{passive:true});
 function ensureAudio(){if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();}catch{}}if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();return audioCtx;}
 /* صوت إشعار مميز وواضح واحترافي: نغمة ثلاثية غنية بالتوافقيات */
+const SOUND_PRESETS={bell:[1567.98,2093],soft:[523.25,659.25],digital:[1318.5,1760,2349.3],classic:[880,880,1174.66]};
+function playCustomSound(src){try{const a=new Audio(src);a.volume=.95;a.play().catch(()=>{});return true;}catch{return false;}}
 function chime(kind='notify'){
- if(!soundOn)return;const ctx=ensureAudio();if(!ctx)return;
+ if(!soundOn)return;
+ const custom=branding.sounds&&branding.sounds[kind];
+ if(custom&&custom.startsWith('data:audio/')){if(playCustomSound(custom))return;}
+ const ctx=ensureAudio();if(!ctx)return;
  try{
   const comp=ctx.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=6;comp.connect(ctx.destination);
   const master=ctx.createGain();master.gain.value=.9;master.connect(comp);
-  const notes=kind==='success'?[659.25,880,1318.5]:kind==='error'?[392,311.1]:kind==='login'?[523.25,783.99,1046.5,1318.5]:kind==='message'?[1046.5,1567.98,2093]:[880,1174.66,1567.98];
+  const notes=(custom&&SOUND_PRESETS[custom])?SOUND_PRESETS[custom]:kind==='success'?[659.25,880,1318.5]:kind==='error'?[392,311.1]:kind==='login'?[523.25,783.99,1046.5,1318.5]:kind==='message'?[1046.5,1567.98,2093]:[880,1174.66,1567.98];
   const t0=ctx.currentTime+.01,step=kind==='error'?.17:.13;
   notes.forEach((f,i)=>{
    const t=t0+i*step;
@@ -370,7 +376,7 @@ function applyBranding(){
  if(branding.avatar)localStorage.setItem('zahraa_brand_avatar',branding.avatar);else localStorage.removeItem('zahraa_brand_avatar');
 }
 async function loadBranding(){
- try{const r=await fetch('/api/hospital/branding');if(r.ok){const b=await r.json();branding={avatar:b.avatar||''};}}catch{}
+ try{const r=await fetch('/api/hospital/branding');if(r.ok){const b=await r.json();branding={avatar:b.avatar||'',sounds:b.sounds||{}};localStorage.setItem('zahraa_sounds',JSON.stringify(branding.sounds));}}catch{}
  applyBranding();
 }
 function applyMeAvatar(){
@@ -450,7 +456,7 @@ async function loginSuccess(){
 async function enterApp(){
  $('#loginView').style.display='none';$('#appView').style.display='block';
  $('#whoName').textContent=me.name;$('#whoRole').textContent=(me.roleLabel||ROLES[me.role])+' • '+me.username;
- applyBranding();applyMeAvatar();$('#photoBtn').style.display=me.role==='admin'?'':'none';
+ applyBranding();applyMeAvatar();$('#photoBtn').style.display=me.role==='admin'?'':'none';$('#soundsBtn').style.display=me.role==='admin'?'':'none';
  $('#soundBtn').textContent=soundOn?'🔔 الصوت: يعمل':'🔕 الصوت: صامت';
  buildNav();refreshChatUsers(false);
  if(localMode){setConn('🟠 وضع محلي — هذا الجهاز فقط','local');render();return;}
@@ -479,7 +485,7 @@ function connectSocket(){
   }else if(m.fromId===me.id&&page==='messages'&&window._chatWith===m.toId)appendMessage(m);
   if(page==='messages')refreshChatUsers(false);
  });
- socket.on('h:branding',b=>{branding={avatar:(b&&b.avatar)||''};applyBranding();applyMeAvatar();
+ socket.on('h:branding',b=>{branding={avatar:(b&&b.avatar)||'',sounds:(b&&b.sounds)||branding.sounds||{}};localStorage.setItem('zahraa_sounds',JSON.stringify(branding.sounds));applyBranding();applyMeAvatar();
   if(!b||b.by!==me.name)toast('🖼️ حُدّثت صورة بروفايل المستشفى');});
  socket.on('h:profile',p=>{
   if(p&&me&&p.userId===me.id){Object.assign(me,{avatar:p.avatar||'',name:p.name||me.name,specialty:p.specialty||'',whatsapp:p.whatsapp||'',callPhone:p.callPhone||''});applyMeAvatar();toast('👤 '+L('حُدّث بروفايلك','Your profile was updated'));}
@@ -1071,13 +1077,49 @@ $('#photoBtn').onclick=()=>{
  $('#brandForm').onsubmit=async e=>{
   e.preventDefault();
   try{
-   if(localMode){branding={avatar:photoData};}
-   else{const r=await api('/branding',{method:'PUT',body:JSON.stringify({avatar:photoData})});branding={avatar:r.avatar||''};}
+   if(localMode){branding={avatar:photoData,sounds:branding.sounds||{}};}
+   else{const r=await api('/branding',{method:'PUT',body:JSON.stringify({avatar:photoData})});branding={avatar:r.avatar||'',sounds:r.sounds||branding.sounds||{}};}
    applyBranding();applyMeAvatar();$('#dlg').close();
    toast('🖼️ '+L('حُفظت صورة البروفايل وتظهر الآن في كل التطبيق','Profile photo saved and now shown across the whole app'));
   }catch(err){toast('⚠️ '+err.message,true);}
  };
 };
+/* تغيير الأصوات بواسطة الأدمن: اختيار جاهز أو رفع ملف، وتتزامن لكل الأجهزة */
+$('#soundsBtn').onclick=()=>{
+ const kinds=[['notify','🔔 صوت الإشعارات','Notification sound'],['message','💬 صوت الرسائل','Message sound'],['login','🚪 صوت الدخول','Sign-in sound'],['success','✅ صوت النجاح','Success sound'],['error','⚠️ صوت الخطأ','Error sound']];
+ const presets=[['','الافتراضي الاحترافي','Default professional'],['bell','جرس واضح','Clear bell'],['soft','هادئ ناعم','Soft'],['digital','رقمي سريع','Digital'],['classic','كلاسيكي','Classic']];
+ const cur={...(branding.sounds||{})};
+ $('#dlgBody').innerHTML=`<h2>🎵 ${L('تغيير الأصوات','Change sounds')}</h2>
+ <p>${L('اختر صوتًا جاهزًا أو ارفع ملف صوت لكل نوع. تُحفظ وتتزامن فورًا لكل الأجهزة. الحد الآمن نحو 1.8MB للملف.','Choose a preset or upload an audio file for each type. Saved and synced instantly to every device. Safe limit about 1.8MB per file.')}</p>
+ <form class="form" id="soundsForm">${kinds.map(([k,ar,en])=>`
+  <div class="wide" style="border:1px solid var(--line);border-radius:16px;padding:12px">
+   <b>${L(ar,en)}</b>
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <select class="field" id="snd_${k}" style="flex:1;min-width:170px">${presets.map(([v,a,e])=>`<option value="${v}" ${cur[k]===v?'selected':''}>${L(a,e)}</option>`).join('')}${cur[k]&&cur[k].startsWith('data:audio/')?`<option value="__custom" selected>${L('ملف مرفوع','Uploaded file')}</option>`:''}</select>
+    <input class="field" type="file" id="sndf_${k}" accept="audio/*" style="flex:1;min-width:170px">
+    <button type="button" class="btn btn-light btn-sm" data-preview="${k}">▶ ${L('معاينة','Preview')}</button>
+   </div></div>`).join('')}
+  <div class="modal-actions wide"><button class="btn btn-gold" style="flex:1;padding:13px">${L('حفظ الأصوات','Save sounds')}</button>
+  <button type="button" class="btn btn-light" onclick="document.querySelector('#dlg').close()">${L('إلغاء','Cancel')}</button></div></form>`;
+ $('#dlg').showModal();
+ kinds.forEach(([k])=>{
+  $('#sndf_'+k).onchange=e=>{const f=e.target.files[0];if(!f)return;
+   if(f.size>1800000){toast('⚠️ '+L('ملف الصوت كبير جدًا','Audio file too large'),true);return;}
+   const r=new FileReader();r.onload=()=>{cur[k]=r.result;const sel=$('#snd_'+k);if(!sel.querySelector('[value="__custom"]'))sel.insertAdjacentHTML('beforeend',`<option value="__custom">${L('ملف مرفوع','Uploaded file')}</option>`);sel.value='__custom';playCustomSound(cur[k]);};r.readAsDataURL(f);};
+  $('#snd_'+k).onchange=e=>{if(e.target.value!=='__custom')cur[k]=e.target.value;};
+ });
+ $$('[data-preview]').forEach(b=>b.onclick=()=>{const k=b.dataset.preview;const v=cur[k];if(v&&v.startsWith('data:audio/'))playCustomSound(v);else{const old=branding.sounds;branding.sounds={...old,[k]:v||''};chime(k);branding.sounds=old;}});
+ $('#soundsForm').onsubmit=async e=>{
+  e.preventDefault();
+  try{
+   if(localMode){branding.sounds=cur;}
+   else{const r=await api('/sounds',{method:'PUT',body:JSON.stringify({sounds:cur})});branding.sounds=r.sounds||cur;}
+   localStorage.setItem('zahraa_sounds',JSON.stringify(branding.sounds));
+   $('#dlg').close();toast('🎵 '+L('حُفظت الأصوات وتزامنت لكل الأجهزة','Sounds saved and synced to every device'));chime('success');
+  }catch(err){toast('⚠️ '+err.message,true);}
+ };
+};
+
 loadBranding();
 applyLang();
 /* استئناف جلسة محفوظة */
