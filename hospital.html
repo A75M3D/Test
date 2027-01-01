@@ -211,6 +211,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
 .pw-wrap .field{padding-inline-end:52px}
 .pw-eye{position:absolute;inset-inline-end:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;border-radius:10px;background:rgba(219,234,254,.95);color:#0b3d91;font-size:19px;line-height:1;cursor:pointer;display:grid;place-items:center}
 .pw-eye:hover,.pw-eye:focus-visible{background:#0b3d91;color:#fff;outline:2px solid #bfdbfe;outline-offset:1px}
+.pw-eye svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 
 /* ===== إعادة تصميم الهاتف أولًا 2027-01-01: بطاقات، تنقل سفلي، لمس مريح ===== */
 html{-webkit-text-size-adjust:100%}
@@ -368,7 +369,7 @@ img,svg{max-width:100%}
       <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
-      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — هاتف أولًا 9.8</div>
+      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — الأطباء المسجلون تلقائيًا</div>
     </div>
   </aside>
   <main>
@@ -458,6 +459,9 @@ function fillRegRoles(){const sel=document.querySelector('#rgRole');if(!sel)retu
 function applyLang(){
  document.documentElement.lang=lang;document.documentElement.dir=lang==='en'?'ltr':'rtl';
  document.title=lang==='en'?'Al-Zahraa Hospital — Hospital Management System':'مستشفى الزهراء — نظام إدارة المستشفى';
+ $$('.pw-eye').forEach(b=>{const shown=b.getAttribute('aria-pressed')==='true';
+  b.title=shown?L('إخفاء كلمة السر','Hide password'):L('إظهار كلمة السر','Show password');
+  b.setAttribute('aria-label',b.title);});
  const lb=$('#langBtn'),ll=$('#langBtnLogin');
  if(lb)lb.textContent=lang==='en'?'العربية':'English';
  if(ll)ll.textContent=lang==='en'?'العربية':'English';
@@ -591,6 +595,36 @@ const localDB={
   d.doctors=[{id:'doc-1',name:'د. سارة عبدالله',specialty:'باطنية',department:'الباطنية',status:'متاح'}];
   d.medicines=[{id:'med-1',name:'باراسيتامول 500mg',qty:500,price:50,unit:'قرص',low:50}];this.data=d;}}
 };
+/* قائمة الأطباء في الوضع المحلي: كل طبيب مسجل معتمد يظهر تلقائيًا،
+   بنفس منطق السيرفر — تبنّي سجل يدوي بنفس الاسم بدل التكرار */
+function syncLocalDoctors(){
+ localDB.seed();
+ const users=localDB.users||[],data=localDB.data;if(!data)return;
+ data.doctors=data.doctors||[];
+ const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase();
+ for(const u of users){
+  let prev=data.doctors.find(d=>d.userId===u.id);
+  const isDoctor=u.role==='doctor'&&u.active&&(u.status||'approved')==='approved';
+  if(isDoctor){
+   let adopted=!!(prev&&prev.adoptedManual);
+   if(!prev){prev=data.doctors.find(d=>!d.userId&&norm(d.name)===norm(u.name));adopted=!!prev;}
+   const item={...(prev||{}),id:prev?prev.id:'user-'+u.id,userId:u.id,username:u.username,
+    registered:true,adoptedManual:adopted,name:u.name,
+    specialty:u.specialty||(prev&&prev.specialty)||'',department:(prev&&prev.department)||'',
+    phone:u.callPhone||u.whatsapp||(prev&&prev.phone)||'',whatsapp:u.whatsapp||'',
+    callPhone:u.callPhone||'',avatar:u.avatar||'',status:(prev&&prev.status)||'متاح'};
+   if(prev)Object.assign(prev,item);else data.doctors.unshift(item);
+  }else if(prev){
+   if(prev.adoptedManual){delete prev.userId;delete prev.username;delete prev.registered;delete prev.adoptedManual;}
+   else data.doctors=data.doctors.filter(d=>d.id!==prev.id);
+  }
+ }
+ /* سجل مرتبط بحساب محذوف */
+ data.doctors=data.doctors.filter(d=>!d.userId||users.some(u=>u.id===d.userId)||d.adoptedManual);
+ data.doctors.forEach(d=>{if(d.userId&&!users.some(u=>u.id===d.userId)){delete d.userId;delete d.username;delete d.registered;delete d.adoptedManual;}});
+ localDB.data=data;
+ if(localMode)state=data;
+}
 async function api(path,opts={}){
  const res=await fetch('/api/hospital'+path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}});
  const body=await res.json().catch(()=>({}));
@@ -634,7 +668,7 @@ $('#registerForm').addEventListener('submit',async e=>{
      password:await sha(payload.password),active:false,status:'pending',avatar:'',
      specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone};
     if(ex)Object.assign(ex,rec);else users.push(rec);
-    localDB.users=users;
+    localDB.users=users;syncLocalDoctors();
     done(L('تم إرسال طلبك — حسابك بانتظار موافقة الأدمن، وستدخل بعد الموافقة بنفس اسم المستخدم وكلمة المرور','Request sent — your account awaits admin approval; sign in after approval with the same username and password'));}
    }
   }else showRegisterErr(err.message);
@@ -656,7 +690,7 @@ $('#loginForm').addEventListener('submit',async e=>{
    else if(cand&&(cand.status||'approved')==='rejected'){showLoginErr(L('طلب انضمامك رفضه الأدمن — راجعه أو أنشئ حسابًا من جديد','Your join request was rejected by the admin'));}
    else if(cand&&!cand.active){showLoginErr(L('حسابك معطَّل — راجع الأدمن','Your account is disabled — see the admin'));}
    const u=cand&&cand.active&&(cand.status||'approved')==='approved'?cand:null;
-   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);readCols=READ_LOCAL[u.role]||[];localMode=true;state=localDB.data;await loginSuccess();await enterApp();}
+   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);readCols=READ_LOCAL[u.role]||[];localMode=true;state=localDB.data;syncLocalDoctors();await loginSuccess();await enterApp();}
    else if(!cand)showLoginErr(L('اسم المستخدم أو كلمة المرور غير صحيحة','Wrong username or password'));
   }else showLoginErr(err.message);
  }finally{btn.disabled=false;btn.textContent=L('تسجيل الدخول','Sign in');}
@@ -728,6 +762,8 @@ function localLink(op){
  const trash=JSON.parse(localStorage.getItem('zahraa_trash')||'[]');
  if(op.action==='delete'){
   if(me.role!=='admin')return {ok:false,error:L('الحذف لمدير النظام فقط','Deletion is admin only')};
+  if(op.collection==='doctors'){const v=state.doctors.find(x=>x.id===op.itemId);
+   if(v&&v.userId)return {ok:false,error:L('طبيب مسجل في النظام — لا يُحذف من قائمة الأطباء؛ عطّل حسابه أو غيّر دوره من المستخدمين','Registered doctor — disable the account or change the role instead')};}
   const victim=state[op.collection].find(x=>x.id===op.itemId);
   if(victim){trash.unshift({collection:op.collection,id:victim.id,label:victim.name||victim.patientName||victim.id,deletedAt:new Date().toISOString(),item:victim});
    localStorage.setItem('zahraa_trash',JSON.stringify(trash.slice(0,200)));
@@ -933,8 +969,8 @@ function renderDashboard(){
 function tableHTML(col,rows,actions=true){
  const m=MODULES[col];
  return `<div class="tblwrap"><table><thead><tr>${m.cols.map(c=>`<th>${fLabel(col,c)}</th>`).join('')}${actions?`<th>${L('إجراءات','Actions')}</th>`:''}</tr></thead><tbody>
- ${rows.map(r=>`<tr>${m.cols.map(c=>`<td data-label="${esc(fLabel(col,c))}">${c==='status'||c==='triage'?pill(r[c]):`<bdi>${esc((r[c]===undefined||r[c]==='')?'—':(c==='amount'||c==='price'||c==='paid'||c==='remaining'||c==='discount'?money(r[c]):vLabel(r[c])))}</bdi>`}</td>`).join('')}
- ${actions?`<td style="white-space:nowrap">${`<button class="btn btn-gold btn-sm" onclick="printDoc('${col}','${esc(r.id)}')">🖨️ ${L('طباعة','Print')}</button> `}${canWrite(col)?`<button class="btn btn-light btn-sm" onclick="editItem('${col}','${esc(r.id)}')">${L('تعديل','Edit')}</button>${me&&me.role==='admin'?` <button class="btn btn-red btn-sm" onclick="delItem('${col}','${esc(r.id)}')">${L('حذف','Delete')}</button>`:''}`:`<span class="pill">${L('عرض فقط','View only')}</span>`}</td>`:''}</tr>`).join('')}
+ ${rows.map(r=>`<tr>${m.cols.map(c=>`<td data-label="${esc(fLabel(col,c))}">${c==='status'||c==='triage'?pill(r[c]):col==='doctors'&&c==='name'?`<span style="display:inline-flex;align-items:center;gap:8px"><span class="avatar sm">${avatarInner(r.avatar,r.name)}</span><bdi>${esc(r.name||'—')}</bdi>${r.registered?`<span class="pill g">${L('مسجل','Registered')}</span><span class="user-meta" dir="ltr">@${esc(r.username||'')}</span>`:''}</span>`:`<bdi>${esc((r[c]===undefined||r[c]==='')?'—':(c==='amount'||c==='price'||c==='paid'||c==='remaining'||c==='discount'?money(r[c]):vLabel(r[c])))}</bdi>`}</td>`).join('')}
+ ${actions?`<td style="white-space:nowrap">${`<button class="btn btn-gold btn-sm" onclick="printDoc('${col}','${esc(r.id)}')">🖨️ ${L('طباعة','Print')}</button> `}${canWrite(col)?`<button class="btn btn-light btn-sm" onclick="editItem('${col}','${esc(r.id)}')">${L('تعديل','Edit')}</button>${me&&me.role==='admin'&&!(col==='doctors'&&r.registered)?` <button class="btn btn-red btn-sm" onclick="delItem('${col}','${esc(r.id)}')">${L('حذف','Delete')}</button>`:''}`:`<span class="pill">${L('عرض فقط','View only')}</span>`}</td>`:''}</tr>`).join('')}
  </tbody></table></div>`;
 }
 function renderModule(col){
@@ -950,7 +986,7 @@ function renderModule(col){
   <select class="field" id="flt"><option value="">${L('كل الحالات','All statuses')}</option>${statusOpts.map(s=>`<option value="${esc(s)}" ${s===filterQ?'selected':''}>${esc(vLabel(s))}</option>`).join('')}</select>
   ${canWrite(col)?`<button class="btn btn-gold add-btn" onclick="editItem('${col}')">+ ${L('إضافة','Add')}</button>`:`<span class="pill a">${L('دورك للعرض فقط هنا','View only for your role')}</span>`}
  </div>
- <div class="panel">${rows.length>100?`<p style="color:var(--muted);font-weight:850">${L('يُعرض أول 100 من','Showing first 100 of')} ${rows.length} — ${L('ابحث للتصفية','search to filter')}</p>`:''}${rows.length?tableHTML(col,rows.slice(0,100)):`<div class="empty"><b>${L('لا عناصر بعد','No items yet')}</b>${canWrite(col)?L('اضغط «+ إضافة» للبدء','Tap “+ Add” to start'):L('ستظهر العناصر هنا عند إضافتها','Items will appear here when added')}</div>`}</div>`;
+ <div class="panel">${col!=='doctors'&&rows.length>100?`<p style="color:var(--muted);font-weight:850">${L('يُعرض أول 100 من','Showing first 100 of')} ${rows.length} — ${L('ابحث للتصفية','search to filter')}</p>`:''}${rows.length?tableHTML(col,col==='doctors'?rows:rows.slice(0,100)):`<div class="empty"><b>${L('لا عناصر بعد','No items yet')}</b>${canWrite(col)?L('اضغط «+ إضافة» للبدء','Tap “+ Add” to start'):L('ستظهر العناصر هنا عند إضافتها','Items will appear here when added')}</div>`}</div>`;
  $('#q').oninput=e=>{searchQ=e.target.value;const pos=e.target.selectionStart;renderModule(col);const q=$('#q');q.focus();q.setSelectionRange(pos,pos);};
  $('#flt').onchange=e=>{filterQ=e.target.value;renderModule(col);};
 }
@@ -1065,7 +1101,8 @@ window.editItem=function(col,id){
  const m=MODULES[col];const item=id?state[col].find(x=>x.id===id):{};
  const datalist=(col2)=>`<datalist id="dl-${col2}">${state[col2].map(x=>`<option value="${esc(x.name)}">`).join('')}</datalist>`;
  const suggest={patientName:'patients',doctor:'doctors',department:'departments',medicine:'medicines',bed:'beds',room:'rooms'};
- $('#dlgBody').innerHTML=`<h2>${id?L('تعديل','Edit'):L('إضافة','Add')} — ${mTitle(col)}</h2><p>${mSub(col)}</p>
+ const regDoc=col==='doctors'&&item.registered;
+ $('#dlgBody').innerHTML=`<h2>${id?L('تعديل','Edit'):L('إضافة','Add')} — ${mTitle(col)}</h2><p>${regDoc?L('طبيب مسجل في النظام: الاسم والتخصص والهاتف من بروفايله، وتقدر تعدّل القسم والحالة فقط.','Registered doctor: name, specialty and phone come from their profile; you can edit department and status only.'):mSub(col)}</p>
  <form class="form" id="itemForm">
  ${m.fields.map(f=>{
   const v=item[f.k]??((f.k==='date'||f.k==='admitDate')?today():'');
@@ -1073,7 +1110,7 @@ window.editItem=function(col,id){
   if(f.type==='select')input=`<select class="field" name="${f.k}">${f.opts.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(vLabel(o))}</option>`).join('')}</select>`;
   else if(f.type==='textarea')input=`<textarea class="field" name="${f.k}" rows="2">${esc(v)}</textarea>`;
   else if(col==='payments'&&f.k==='invoiceId')input=`<select class="field" name="invoiceId"><option value="">${L('— دون فاتورة مرتبطة —','— No linked invoice —')}</option>${state.invoices.map(inv=>`<option value="${esc(inv.id)}" ${inv.id===v?'selected':''}>${esc(inv.patientName||'')} • ${esc(inv.service||'')} • ${money(Math.max(0,Number(inv.remaining??(Number(inv.amount||0)-Number(inv.discount||0))))) } ${L('متبقي','remaining')} (${esc(vLabel(inv.status||''))})</option>`).join('')}</select>`;
-  else input=`<input class="field" name="${f.k}" type="${f.type}" value="${esc(v)}" ${suggest[f.k]?`list="dl-${suggest[f.k]}"`:''}>`;
+  else input=`<input class="field" name="${f.k}" type="${f.type}" value="${esc(v)}" ${suggest[f.k]?`list="dl-${suggest[f.k]}"`:''} ${regDoc&&['name','specialty','phone'].includes(f.k)?'disabled':''}>`;
   return `<label class="${f.type==='textarea'?'wide':''}"><span>${lang==='en'?(ENF[f.label]||f.label):f.label}</span>${input}</label>`;
  }).join('')}
  ${[...new Set(Object.values(suggest))].map(datalist).join('')}
@@ -1173,7 +1210,7 @@ window.editUser=function(id){
     if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});if(photoChanged)x.avatar=photoData;if(x.id===me.id){Object.assign(me,{avatar:x.avatar||'',name:x.name,specialty:x.specialty,whatsapp:x.whatsapp,callPhone:x.callPhone});applyMeAvatar();}if(payload.password)x.password=await sha(payload.password);}
     else{if(users.some(y=>y.username===payload.username.toLowerCase()))throw new Error('اسم المستخدم موجود من قبل');
      users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,status:'approved',avatar:photoData,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});}
-    localDB.users=users;
+    localDB.users=users;syncLocalDoctors();
    }else if(id)await api('/users/'+id,{method:'PUT',body:JSON.stringify(payload)});
    else await api('/users',{method:'POST',body:JSON.stringify(payload)});
    $('#dlg').close();toast('✅ تم حفظ المستخدم');renderUsers();
@@ -1185,7 +1222,7 @@ window.approveUser=async function(id){
  try{
   if(localMode){const users=localDB.users;const x=users.find(y=>y.id===id);
    if(!x||x.status!=='pending')throw new Error(L('هذا الحساب ليس طلب انضمام معلّقًا','Not a pending join request'));
-   Object.assign(x,{status:'approved',active:true,role,mustChange:false});localDB.users=users;}
+   Object.assign(x,{status:'approved',active:true,role,mustChange:false});localDB.users=users;syncLocalDoctors();}
   else await api('/users/'+id+'/approve',{method:'POST',body:JSON.stringify({role})});
   toast('✅ '+L('تمت الموافقة — يقدر يدخل الآن بدوره وصلاحياته','Approved — they can sign in now with their role and permissions'));
   renderUsers();
@@ -1196,7 +1233,7 @@ window.rejectUser=async function(id,username){
  try{
   if(localMode){const users=localDB.users;const x=users.find(y=>y.id===id);
    if(!x||x.status!=='pending')throw new Error(L('هذا الحساب ليس طلب انضمام معلّقًا','Not a pending join request'));
-   Object.assign(x,{status:'rejected',active:false});localDB.users=users;}
+   Object.assign(x,{status:'rejected',active:false});localDB.users=users;syncLocalDoctors();}
   else await api('/users/'+id+'/reject',{method:'POST',body:'{}'});
   toast('✕ '+L('رُفض طلب الانضمام','Join request rejected'));renderUsers();
  }catch(e){toast('⚠️ '+e.message,true);}
@@ -1204,7 +1241,7 @@ window.rejectUser=async function(id,username){
 window.delUser=async function(id,username){
  if(!confirm('حذف المستخدم '+username+' نهائيًا؟'))return;
  try{
-  if(localMode){localDB.users=localDB.users.filter(u=>u.id!==id);}
+  if(localMode){localDB.users=localDB.users.filter(u=>u.id!==id);syncLocalDoctors();}
   else await api('/users/'+id,{method:'DELETE'});
   toast('🗑️ حُذف المستخدم');renderUsers();
  }catch(e){toast('⚠️ '+e.message,true);}
@@ -1248,7 +1285,7 @@ function renderProfile(){
     if((payload.whatsapp&&!/^\+?[0-9]{7,15}$/.test(payload.whatsapp))||(payload.callPhone&&!/^\+?[0-9]{7,15}$/.test(payload.callPhone)))
      throw new Error(L('رقم الهاتف غير صحيح','Invalid phone number'));
     const users=localDB.users;const u=users.find(x=>x.id===me.id);
-    Object.assign(u,payload);localDB.users=users;Object.assign(me,payload);}
+    Object.assign(u,payload);localDB.users=users;syncLocalDoctors();Object.assign(me,payload);}
    else{const r=await api('/me/profile',{method:'PUT',body:JSON.stringify(payload)});Object.assign(me,r.user);}
    applyMeAvatar();buildNav();renderProfile();
    toast('👤 '+L('حُفظ بروفايلك ويظهر الآن في كل التطبيق والمراسلة','Profile saved and now shown across the app and Messages'));
@@ -1273,7 +1310,7 @@ $('#passBtn').onclick=()=>{
     if(!u||(u.password!==(await sha(f.current.value))&&u.password!==f.current.value))throw new Error('كلمة المرور الحالية غير صحيحة');
     if(String(f.next.value).length<8)throw new Error('كلمة المرور الجديدة 8 أحرف على الأقل');
     if(f.next.value===f.current.value)throw new Error('كلمة المرور الجديدة يجب أن تختلف عن الحالية');
-    u.password=await sha(f.next.value);u.mustChange=false;me.mustChange=false;localDB.users=users;}
+    u.password=await sha(f.next.value);u.mustChange=false;me.mustChange=false;localDB.users=users;syncLocalDoctors();}
    else{await api('/change-password',{method:'POST',body:JSON.stringify({current:f.current.value,next:f.next.value})});
     if(me.mustChange){me.mustChange=false;$('#dlg').close();toast('✅ تغيّرت كلمة المرور — النظام جاهز الآن');await enterApp();return;}}
    $('#dlg').close();toast('✅ تغيّرت كلمة المرور');
@@ -1624,8 +1661,9 @@ function enhancePasswordFields(root=document){
     const wrap=document.createElement('span');wrap.className='pw-wrap';
     inp.parentNode.insertBefore(wrap,inp);wrap.appendChild(inp);
     const btn=document.createElement('button');
-    btn.type='button';btn.className='pw-eye';btn.textContent='👁️';
-    const label=()=>{const en=document.documentElement.lang==='en';const shown=inp.type==='text';btn.title=shown?(en?'Hide password':'إخفاء كلمة السر'):(en?'Show password':'إظهار كلمة السر');btn.setAttribute('aria-label',btn.title);btn.setAttribute('aria-pressed',shown?'true':'false');btn.textContent=shown?'🙈':'👁️';};
+    btn.type='button';btn.className='pw-eye';
+    const eyeSVG=slashed=>'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/>'+(slashed?'<line x1="4" y1="4" x2="20" y2="20"/>':'')+'</svg>';
+    const label=()=>{const en=document.documentElement.lang==='en';const shown=inp.type==='text';btn.title=shown?(en?'Hide password':'إخفاء كلمة السر'):(en?'Show password':'إظهار كلمة السر');btn.setAttribute('aria-label',btn.title);btn.setAttribute('aria-pressed',shown?'true':'false');btn.innerHTML=eyeSVG(shown);};
     btn.addEventListener('click',()=>{inp.type=inp.type==='password'?'text':'password';label();inp.focus();});
     wrap.appendChild(btn);label();
   });

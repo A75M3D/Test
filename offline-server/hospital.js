@@ -212,6 +212,65 @@ function initHospital(app, io, db) {
   const kickTokenSockets = th => { for (const sk of ns.sockets.values()) if (sk.hTokenHash === th) sk.disconnect(true); };
   const kickUserOtherSockets = (userId, keepTh) => { for (const sk of ns.sockets.values()) if (sk.hUser && sk.hUser.id === userId && sk.hTokenHash !== keepTh) sk.disconnect(true); };
 
+  /* قائمة الأطباء = كل طبيب مسجل معتمد ونشط تلقائيًا + الأطباء اليدويون.
+     الخلل السابق: الأطباء قسم منفصل عن حسابات المستخدمين، فالطبيب المسجل
+     لا يظهر إلا إذا أُضيف يدويًا مرة ثانية. المزامنة هنا تربط الحساب بسجل
+     طبيب واحد (userId)، وتتبنى سجلًا يدويًا بنفس الاسم بدل تكراره، وتُبقي
+     القسم/الحالة اللذين يحررهما الأدمن، بينما الاسم/التخصص/الهاتف/الصورة
+     من بروفايل الطبيب نفسه. */
+  const normName = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const doctorEntities = () => {
+    const out = [];
+    for (const r of q.entityByName.all('doctors')) { try { out.push(JSON.parse(r.data)); } catch {} }
+    return out;
+  };
+  function syncDoctor(userId, actor) {
+    const u = q.userById.get(userId);
+    const now = new Date().toISOString();
+    const entities = doctorEntities();
+    let prev = entities.find(d => d.userId === userId) || null;
+    const isDoctor = u && u.role === 'doctor' && u.active && (u.status || 'approved') === 'approved';
+    if (isDoctor) {
+      let adoptedManual = !!(prev && prev.adoptedManual);
+      if (!prev) {
+        prev = entities.find(d => !d.userId && normName(d.name) === normName(u.name)) || null;
+        adoptedManual = !!prev;
+      }
+      const item = {
+        ...(prev || {}),
+        id: prev ? prev.id : 'user-' + u.id,
+        userId: u.id, username: u.username, registered: true, adoptedManual,
+        name: u.name,
+        specialty: u.specialty || (prev && prev.specialty) || '',
+        department: (prev && prev.department) || '',
+        phone: u.call_phone || u.whatsapp || (prev && prev.phone) || '',
+        whatsapp: u.whatsapp || '', callPhone: u.call_phone || '',
+        avatar: u.avatar || '',
+        status: (prev && prev.status) || 'متاح',
+      };
+      const saved = saveEntity('doctors', item, now, actor || u);
+      broadcastChanged('doctors', { collection: 'doctors', action: 'upsert', item: saved, by: (actor && actor.name) || u.name, at: now });
+      return saved;
+    }
+    if (prev) {
+      if (prev.adoptedManual) {
+        /* كان سجلًا يدويًا قبل ربطه بالحساب: يعود يدويًا ولا يختفي */
+        const item = { ...prev };
+        delete item.userId; delete item.username; delete item.registered; delete item.adoptedManual;
+        const saved = saveEntity('doctors', item, now, actor || { username: 'system', name: 'النظام' });
+        broadcastChanged('doctors', { collection: 'doctors', action: 'upsert', item: saved, by: (actor && actor.name) || 'النظام', at: now });
+        return saved;
+      }
+      q.deleteEntity.run(now, 'doctors', prev.id);
+      broadcastChanged('doctors', { collection: 'doctors', action: 'delete', item: { id: prev.id }, by: (actor && actor.name) || 'النظام', at: now });
+    }
+    return null;
+  }
+  /* ترحيل البيانات القديمة عند كل تشغيل: كل طبيب مسجل من قبل يظهر فورًا،
+     وسجل مرتبط بحساب لم يعد طبيبًا نشطًا يُنظَّف */
+  for (const u of q.allUsers.all()) syncDoctor(u.id, null);
+  for (const d of doctorEntities()) if (d.userId) syncDoctor(d.userId, null);
+
   function applyOp(user, op) {
     user = q.userById.get(user.id); /* إعادة تحقق: المعطَّل أو المنزَّل دوره لا يكتب عبر سوكت قديم */
     if (!user || !user.active || (user.status || 'approved') !== 'approved') return { ok: false, error: 'الحساب معطَّل أو بانتظار الموافقة — سجّل الدخول من جديد' };
@@ -236,6 +295,22 @@ function initHospital(app, io, db) {
         if (JSON.stringify(item).length > 512 * 1024) { db.exec('ROLLBACK'); return { ok: false, error: 'بيانات العنصر كبيرة جدًا — الملفات تُرسل من قسم المراسلة' }; }
         if (col === 'invoices' && Number(item.discount || 0) > Number(item.amount || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'الخصم لا يمكن أن يتجاوز مبلغ الفاتورة' }; }
         const prev = prevOf(col, item.id);
+        if (col === 'doctors') {
+          if (prev && prev.userId) {
+            /* طبيب مسجل: بياناته من بروفايله، والأدمن يحرر القسم والحالة فقط */
+            item = { ...prev, department: item.department !== undefined ? item.department : (prev.department || ''),
+              status: item.status !== undefined ? item.status : (prev.status || 'متاح') };
+          } else {
+            delete item.userId; delete item.username; delete item.registered; delete item.adoptedManual;
+            const clash = q.allUsers.all().find(x => x.role === 'doctor' && x.active &&
+              (x.status || 'approved') === 'approved' && normName(x.name) === normName(item.name));
+            if (clash && doctorEntities().some(d => d.userId === clash.id && d.id !== item.id)) {
+              db.exec('ROLLBACK');
+              return { ok: false, error: 'هذا الطبيب مسجل في النظام ويظهر في قائمة الأطباء تلقائيًا — لا حاجة لإضافته يدويًا' };
+            }
+            if (clash) { item.userId = clash.id; item.username = clash.username; item.registered = true; item.adoptedManual = true; }
+          }
+        }
         /* صلاحيات على مستوى الحقل والانتقال */
         if (user.role === 'doctor' && (col === 'labOrders' || col === 'radiologyOrders')) {
           const field = col === 'labOrders' ? 'result' : 'report';
@@ -341,6 +416,7 @@ function initHospital(app, io, db) {
         if (typeof op.itemId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
         const victim = prevOf(col, op.itemId);
         if (!victim) { db.exec('ROLLBACK'); return { ok: false, error: 'العنصر غير موجود' }; }
+        if (col === 'doctors' && victim.userId) { db.exec('ROLLBACK'); return { ok: false, error: 'طبيب مسجل في النظام — لا يُحذف من قائمة الأطباء؛ عطّل حسابه أو غيّر دوره من المستخدمين' }; }
         const referenced = (c2, pred) => { for (const r of q.entityByName.all(c2)) { try { if (pred(JSON.parse(r.data))) return true; } catch {} } return false; };
         if (col === 'invoices' && referenced('payments', d => String(d.invoiceId || '').trim() === op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'فاتورة عليها دفعات — احذف الدفعات أولًا' }; }
         if (col === 'medicines' && referenced('prescriptions', d => d.medicine === victim.name && d.status === 'تم الصرف')) { db.exec('ROLLBACK'); return { ok: false, error: 'دواء عليه وصفات مصروفة — لا يُحذف' }; }
@@ -369,6 +445,9 @@ function initHospital(app, io, db) {
       } else if (op.action === 'restore') {
         if (user.role !== 'admin') { db.exec('ROLLBACK'); return { ok: false, error: 'الاسترجاع لمدير النظام فقط' }; }
         if (typeof op.itemId !== 'string') { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
+        if (col === 'doctors') { const gone = q.entity.get(col, op.itemId);
+          let gd = null; try { gd = gone && JSON.parse(gone.data); } catch {}
+          if (gd && gd.userId) { db.exec('ROLLBACK'); return { ok: false, error: 'طبيب مسجل يظهر تلقائيًا من حسابه — لا يُسترجع من السلة' }; } }
         const r = q.restoreEntity.run(now, col, op.itemId);
         if (!r.changes) { db.exec('ROLLBACK'); return { ok: false, error: 'العنصر غير موجود في سلة المحذوفات' }; }
         item = prevOf(col, op.itemId) || { id: op.itemId };
@@ -540,6 +619,7 @@ function initHospital(app, io, db) {
     q.setProfile.run(p.name, p.specialty, p.whatsapp, p.callPhone, req.hUser.id);
     if (avatar !== undefined) q.setAvatar.run(avatar, req.hUser.id);
     const user = pub(q.userById.get(req.hUser.id));
+    syncDoctor(req.hUser.id, req.hUser);
     audit(req.hUser, 'profile.update', user.username);
     broadcast('h:profile', { userId: user.id, ...pubProfile(q.userById.get(user.id)) });
     broadcastUsers(user.name);
@@ -574,6 +654,7 @@ function initHospital(app, io, db) {
     q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, 1, 'approved', new Date().toISOString());
     if (avatar) q.setAvatar.run(avatar, id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
+    syncDoctor(id, req.hUser);
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
     broadcastUsers(req.hUser.name);
     broadcast('h:profile', { userId: id, ...pubProfile(q.userById.get(id)) });
@@ -605,6 +686,7 @@ function initHospital(app, io, db) {
     if (active === false || password || (role && role !== u.role)) kickUser(u.id);
     if (avatar !== undefined) q.setAvatar.run(avatar, u.id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, u.id);
+    syncDoctor(u.id, req.hUser);
     audit(req.hUser, 'users.update', u.username);
     broadcastUsers(req.hUser.name);
     broadcast('h:profile', { userId: u.id, ...pubProfile(q.userById.get(u.id)) });
@@ -618,6 +700,7 @@ function initHospital(app, io, db) {
     const role = (req.body || {}).role || (validRole(u.role) && u.role !== 'admin' ? u.role : 'reception');
     if (!validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     q.setStatus.run('approved', 1, role, 0, u.id);
+    syncDoctor(u.id, req.hUser);
     audit(req.hUser, 'users.approve', `${u.username} (${ROLES[role]})`);
     const user = pub(q.userById.get(u.id));
     broadcastUsers(req.hUser.name);
@@ -629,6 +712,7 @@ function initHospital(app, io, db) {
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
     if ((u.status || 'approved') !== 'pending') return res.status(400).json({ ok: false, error: 'هذا الحساب ليس طلب انضمام معلّقًا' });
     q.setStatus.run('rejected', 0, u.role, 0, u.id);
+    syncDoctor(u.id, req.hUser);
     q.deleteUserSessions.run(u.id); kickUser(u.id);
     audit(req.hUser, 'users.reject', u.username);
     broadcastUsers(req.hUser.name);
@@ -641,6 +725,7 @@ function initHospital(app, io, db) {
     q.deleteUserSessions.run(u.id);
     kickUser(u.id);
     q.deleteUser.run(u.id);
+    syncDoctor(u.id, req.hUser);
     audit(req.hUser, 'users.delete', u.username);
     broadcastUsers(req.hUser.name);
     res.json({ ok: true });

@@ -426,6 +426,56 @@ async function main() {
     'واجهة الهاتف/القراءة/السلة غير موجودة');
   console.log('✅ 9.8: قراءة حسب الدور، حذف آمن وسلة، صرف/مخزون، تنويم/سرير، دفع/فاتورة');
 
+  /* ===== قائمة الأطباء: كل طبيب مسجل يظهر تلقائيًا ===== */
+  const doctorsOf = async () => (await call('/api/hospital/state', {}, adminToken)).body.state.doctors;
+  let docs = await doctorsOf();
+  const regDoc = docs.find(d => d.username === 'doctor1');
+  assert(regDoc && regDoc.registered && regDoc.name === 'د. اختبار محدث' && regDoc.specialty === 'باطنية', 'الطبيب المضاف يدويًا كحساب لا يظهر في قائمة الأطباء');
+  assert.strictEqual(docs.filter(d => d.username === 'doctor1').length, 1, 'الطبيب المسجل مكرر في القائمة');
+  // تسجيل ذاتي كطبيب: معلّق لا يظهر، وبعد موافقة الأدمن يظهر فورًا
+  r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
+    username: 'docreg1', name: 'د. مسجل ذاتيًا', role: 'doctor', password: 'docreg123',
+    specialty: 'عظام', callPhone: '+249955500011' }) });
+  assert.strictEqual(r.body.ok, true, 'تسجيل الطبيب الذاتي فشل');
+  docs = await doctorsOf();
+  assert(!docs.some(d => d.username === 'docreg1'), 'طبيب معلّق ظهر قبل موافقة الأدمن');
+  const docRegRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.username === 'docreg1');
+  r = await call('/api/hospital/users/' + docRegRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true, 'موافقة الطبيب فشلت');
+  docs = await doctorsOf();
+  const approvedDoc = docs.find(d => d.username === 'docreg1');
+  assert(approvedDoc && approvedDoc.specialty === 'عظام' && approvedDoc.phone === '+249955500011',
+    'الطبيب المعتمد لا يظهر في قائمة الأطباء بتخصصه وهاتفه');
+  // تعديل بروفايل الطبيب ينعكس في القائمة
+  const docReg = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'docreg1', password: 'docreg123' }) })).body;
+  r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({ specialty: 'عظام ومفاصل' }) }, docReg.token);
+  assert.strictEqual(r.body.ok, true, 'تعديل بروفايل الطبيب فشل');
+  docs = await doctorsOf();
+  assert.strictEqual(docs.find(d => d.username === 'docreg1').specialty, 'عظام ومفاصل', 'تخصص البروفايل لم ينعكس في قائمة الأطباء');
+  // حذف طبيب مسجل من القائمة مرفوض، وإضافة يدوية مكررة مرفوضة
+  r = await hop(adminToken, 'doctors', 'delete', undefined, approvedDoc.id);
+  assert.strictEqual(r.body.ok, false, 'حُذف طبيب مسجل من قائمة الأطباء');
+  r = await hop(adminToken, 'doctors', 'upsert', { id: 'doc-manual-dup', name: 'د. مسجل ذاتيًا', specialty: 'عظام', status: 'متاح' });
+  assert.strictEqual(r.body.ok, false, 'أُضيف طبيب مسجل يدويًا مرة ثانية');
+  // تغيير الدور لغير طبيب يخفيه، وإعادته طبيبًا تظهره، وحذف الحساب يخفيه
+  r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'nurse' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  docs = await doctorsOf();
+  assert(!docs.some(d => d.username === 'docreg1'), 'بقي في قائمة الأطباء بعد تغيير دوره لممرض');
+  r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  docs = await doctorsOf();
+  assert(docs.some(d => d.username === 'docreg1'), 'لم يعد لقائمة الأطباء بعد إعادته طبيبًا');
+  r = await call('/api/hospital/users/' + docRegRow.id, { method: 'DELETE' }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  docs = await doctorsOf();
+  assert(!docs.some(d => d.username === 'docreg1'), 'بقي في قائمة الأطباء بعد حذف حسابه');
+  // أيقونة كلمة السر رسمية: عين وخط SVG فقط، لا قرد ولا إيموجي عين
+  assert(!page.includes('🙈') && !page.includes('👁'), 'أيقونة القرد/العين الإيموجي ما زالت في الواجهة');
+  assert(page.includes('eyeSVG') && page.includes('<line x1="4" y1="4" x2="20" y2="20"/>'),
+    'أيقونة العين والخط الرسمية غير موجودة');
+  console.log('✅ قائمة الأطباء: المسجل يظهر تلقائيًا، المعلّق لا، الدور/الحذف ينعكسان، أيقونة عين وخط رسمية');
+
   sAdmin.disconnect();
 
   sDoc.disconnect(); sDesk.disconnect();
