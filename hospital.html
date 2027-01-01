@@ -2,14 +2,14 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="zahraa-build" content="2027-01-01-icons-messages">
+<meta name="zahraa-build" content="2027-01-01-english-digits">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مستشفى الزهراء — نظام إدارة المستشفى</title>
 <meta name="description" content="مستشفى الزهراء: نظام إدارة مستشفى متكامل — مرضى، مواعيد، عيادات، صيدلية، مختبر، أشعة، فوترة وتنويم، يعمل محليًا دون إنترنت مع مزامنة لحظية.">
 <meta name="theme-color" content="#0b3d91">
 <style>
 :root{--royal:#0b3d91;--ink:#061a33;--muted:#3d5a7a;--bg:#eaf2fb;--paper:rgba(255,255,255,.94);--deep:#0b3d91;--deep2:#1256c4;--teal:#1d6fe0;--gold:#0b3d91;--gold2:#dbeafe;--line:rgba(11,61,145,.16);--green:#0b3d91;--amber:#1256c4;--red:#0b3d91;--blue:#1256c4;--shadow:0 16px 40px rgba(11,61,145,.16)}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:radial-gradient(900px 460px at 85% -80px,#bfdbfe 0,transparent 60%),radial-gradient(700px 400px at 5% 110%,#dbeafe 0,transparent 55%),linear-gradient(160deg,#f4f9ff,#e3eefc);color:var(--ink)}
+*{box-sizing:border-box;font-variant-numeric:lining-nums tabular-nums}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:radial-gradient(900px 460px at 85% -80px,#bfdbfe 0,transparent 60%),radial-gradient(700px 400px at 5% 110%,#dbeafe 0,transparent 55%),linear-gradient(160deg,#f4f9ff,#e3eefc);color:var(--ink)}
 button,input,select,textarea{font:inherit}button{cursor:pointer}
 .btn{border:0;border-radius:12px;padding:10px 16px;font-weight:850;transition:.15s;background:var(--deep);color:#fff}
 .btn:hover{transform:translateY(-1px)}.btn-gold{background:linear-gradient(145deg,#ffffff,#bfdbfe);color:#0b3d91;border:1px solid rgba(255,255,255,.7)}
@@ -847,10 +847,19 @@ login:'<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M4 12h11M11
 const icon=(n,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[n]||ICON_PATHS.cross}</svg>`;
 
 document.querySelectorAll('[data-ic]').forEach(el=>el.innerHTML=icon(el.dataset.ic));
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* حارس الأرقام الإنجليزية: الكتابة في الحقول والعناصر الأصلية */
+document.addEventListener('input',e=>{const el=e.target;
+ if(el&&el.matches&&el.matches('input,textarea')&&!['password','file','date','time','number'].includes(el.type)){
+  const v=enDigits(el.value);if(v!==el.value){const pos=el.selectionStart;el.value=v;try{el.setSelectionRange(pos,pos);}catch{}}}});
+const enNativeControls=root=>{(root.querySelectorAll?root.querySelectorAll('input[type="date"],input[type="time"],input[type="number"]'):[]).forEach(i=>{i.lang='en';});};
+enNativeControls(document);
+new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1){if(n.matches&&n.matches('input[type="date"],input[type="time"],input[type="number"]'))n.lang='en';enNativeControls(n);}}).observe(document.documentElement,{childList:true,subtree:true});
+/* الأرقام ثابتة بالإنجليزية 123 في جميع اللغات: أي رقم عربي أو فارسي يُعرض 0-9 */
+const enDigits=s=>String(s??'').replace(/[\u0660-\u0669\u06F0-\u06F9]/g,d=>String(d.charCodeAt(0)-(d.charCodeAt(0)>=0x06F0?0x06F0:0x0660)));
+const esc=s=>enDigits(String(s??'')).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=> (crypto.randomUUID?crypto.randomUUID():'id-'+Date.now()+'-'+Math.random().toString(36).slice(2,10));
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
-const money=n=>Number(n||0).toLocaleString(typeof lang!=='undefined'&&lang==='en'?'en-US':'ar-EG');
+const money=n=>Number(n||0).toLocaleString('en-US'); /* المبالغ بأرقام إنجليزية دائمًا */
 const ROLES={admin:'مدير النظام',doctor:'طبيب',nurse:'ممرض',pharmacist:'صيدلي',lab:'فني مختبر',radiology:'فني أشعة',reception:'استقبال',accountant:'محاسب'};
 const COLS=['patients','appointments','doctors','departments','visits','prescriptions','medicines','pharmacyTxns','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
 let token=localStorage.getItem('zahraa_token')||'', me=null, writeCols=[], readCols=COLS.slice(), socket=null, localMode=false, soundOn=localStorage.getItem('zahraa_sound')!=='0';
@@ -984,9 +993,9 @@ function refreshConn(){const m={on:L('متصل — مزامنة لحظية','Con
 /* صورة البروفايل: تظهر في كل الأقسام وكل التطبيق */
 const initials=n=>String(n||'').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('')||'';
 function avatarInner(avatar,name){return avatar?`<img src="${esc(avatar)}" alt="${esc(name||'')}">`:esc(initials(name));}
-const phoneDigits=v=>String(v||'').replace(/[^0-9]/g,'');
+const phoneDigits=v=>enDigits(v).replace(/[^0-9]/g,'');
 const waLink=v=>{let d=phoneDigits(v);if(d.startsWith('00'))d=d.slice(2);if(d.startsWith('0'))d='249'+d.slice(1);return d?'https://wa.me/'+d:'';};
-const telLink=v=>{const d=String(v||'').replace(/[^+0-9]/g,'');return d?'tel:'+d:'';};
+const telLink=v=>{const d=enDigits(v).replace(/[^+0-9]/g,'');return d?'tel:'+d:'';};
 function contactBtns(u,compact){
  if(!u)return '';
  const wa=u.whatsapp?`<a href="${esc(waLink(u.whatsapp))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${icon('message')} ${compact?'واتساب':L('واتساب','WhatsApp')} <span dir="ltr">${esc(u.whatsapp)}</span></a>`:'';
@@ -2151,9 +2160,9 @@ async function hydrateMsgFiles(root){
 function chatTimeTxt(iso){const d=new Date(iso);if(isNaN(d))return '';
  const now=new Date(),sameDay=d.toDateString()===now.toDateString();
  const y=new Date(now);y.setDate(now.getDate()-1);
- if(sameDay)return d.toLocaleTimeString(lang==='en'?'en-GB':'ar-EG',{hour:'2-digit',minute:'2-digit'});
+ if(sameDay)return d.toLocaleTimeString(lang==='en'?'en-GB':'ar-EG-u-nu-latn',{hour:'2-digit',minute:'2-digit'});
  if(d.toDateString()===y.toDateString())return L('أمس','Yesterday');
- return d.toLocaleDateString(lang==='en'?'en-GB':'ar-EG',{day:'numeric',month:'numeric'});}
+ return d.toLocaleDateString(lang==='en'?'en-GB':'ar-EG-u-nu-latn',{day:'numeric',month:'numeric'});}
 function lastMsgTxt(l){if(l.body)return l.body;
  if(/^audio\//.test(l.fileType||''))return L('رسالة صوتية','Voice message');
  if(/^image\//.test(l.fileType||''))return L('صورة','Photo');
@@ -2180,7 +2189,7 @@ window.toggleVoice=async function(btn,id){
 };
 function msgBubble(m){
  const mine=m.fromId===me.id;
- const time=new Date(m.createdAt).toLocaleString(lang==='en'?'en-GB':'ar-EG',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'numeric'});
+ const time=new Date(m.createdAt).toLocaleString(lang==='en'?'en-GB':'ar-EG-u-nu-latn',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'numeric'});
  let file='';
  if(m.hasFile||m.fileData){
   const t=m.fileType||'';

@@ -23,6 +23,9 @@ async function main() {
   // الواجهة تُخدم
   const page = await (await fetch(base + '/hospital.html')).text();
   assert(page.includes('مستشفى الزهراء') && page.includes('تسجيل الدخول'), 'واجهة المستشفى لا تُخدم');
+  // الأرقام ثابتة بالإنجليزية 123 في جميع اللغات والطباعة
+  assert(page.includes("toLocaleString('en-US')") && !page.includes("'ar-EG'") && page.includes('ar-EG-u-nu-latn') && page.includes('enDigits'), 'الأرقام ليست ثابتة بالإنجليزية');
+  assert.strictEqual((1234567).toLocaleString('en-US'), '1,234,567');
 
   // كلمة مرور خاطئة تُرفض
   let r = await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ email: 'admin@alzahraa.local', password: 'wrong' }) });
