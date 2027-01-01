@@ -1301,7 +1301,7 @@ function micSheetHTML(state,peerName,purpose){
   body='<div class="mic-warn">'+L('إذن الميكروفون محظور لهذا الموقع في متصفحك. فعّله كدا: اضغط أيقونة القفل أو الإعدادات جنب رابط الموقع أعلى المتصفح، ثم «الأذونات» أو «إعدادات الموقع»، ثم الميكروفون واختر «السماح»، وبعدها ارجع واضغط زر التفعيل تحت.','Microphone permission is blocked for this site in your browser. Enable it: tap the lock/settings icon next to the address, then Permissions or Site settings, then Microphone and choose Allow, then come back and tap Enable below.')+'</div>';
  }else{
   body='<ol class="mic-steps">'
-   +'<li><b>1</b><span>'+L('اضغط زر «تفعيل الميكروفون والمكالمة» تحت.','Tap the Enable microphone and call button below.')+'</span></li>'
+   +'<li><b>1</b><span>'+L('اضغط زر «تفعيل الميكروفون» تحت لتفعيله يدويًا.','Tap the Enable microphone button below to enable it manually.')+'</span></li>'
    +'<li><b>2</b><span>'+L('المتصفح حيظهر ليك طلب إذن الميكروفون — اختر «السماح» أو Allow.','Your browser will show a microphone permission prompt — choose Allow.')+'</span></li>'
    +'<li><b>3</b><span>'+L('المكالمة بتبدأ طوالي عبر الواي فاي، بدون شريحة وبدون إنترنت.','The call then starts over Wi-Fi, with no SIM and no internet.')+'</span></li></ol>';
  }
@@ -1310,14 +1310,15 @@ function micSheetHTML(state,peerName,purpose){
   +'<p>'+esc(purpose||(peerName?L('مكالمة صوتية مع ','Voice call with ')+peerName:L('مكالمة صوتية عبر الواي فاي','Voice call over Wi-Fi')))+'</p>'
   +body
   +'<div class="mic-actions">'
-  +(secure?'<button type="button" class="btn mic-enable" id="micEnableBtn">'+icon('mic')+' '+L('تفعيل الميكروفون والمكالمة','Enable microphone and call')+'</button>':'')
+  +(secure?'<button type="button" class="btn mic-enable" id="micEnableBtn">'+icon('mic')+' '+L('تفعيل الميكروفون يدويًا','Enable microphone manually')+'</button>':'')
   +'<button type="button" class="btn btn-light mic-cancel" id="micCancelBtn">'+L('إلغاء','Cancel')+'</button>'
   +'</div></div>';}
 async function callMedia(peerName,purpose){
  const state=await micPermissionState();
  const secure=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&typeof RTCPeerConnection!=='undefined';
- if(secure&&state==='granted')
-  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+ /* إشعار واضح في الشاشة دائمًا عند بدء ريكورد أو اتصال، والتفعيل يدوي
+    بضغطة المستخدم على زر التفعيل حتى لو الإذن ممنوح من قبل */
+ void secure; void state;
  return new Promise((resolve,reject)=>{
   const old=document.querySelector('#micSheet');if(old)old.remove();
   const sheet=document.createElement('div');sheet.id='micSheet';sheet.className='mic-sheet';

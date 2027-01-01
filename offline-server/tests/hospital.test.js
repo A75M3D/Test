@@ -578,7 +578,7 @@ async function main() {
     page.includes('writing-mode:horizontal-tb!important') &&
     page.includes('word-break:normal!important;overflow-wrap:break-word!important'),
     'إصلاح حروف الرسائل العمودية في الهاتف غير موجود');
-  assert(page.includes('micEnableBtn') && page.includes('تفعيل الميكروفون والمكالمة') &&
+  assert(page.includes('micEnableBtn') && page.includes('تفعيل الميكروفون يدويًا') &&
     page.includes("navigator.permissions.query({name:'microphone'})"),
     'شاشة إذن الميكروفون الواضحة قبل المكالمة غير موجودة');
   console.log('✅ رسائل الهاتف أفقية وإذن ميكروفون المكالمة واضح قبل الاتصال');
