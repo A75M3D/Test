@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta name="zahraa-build" content="2027-01-01-self-register">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مستشفى الزهراء — نظام إدارة المستشفى</title>
 <meta name="description" content="مستشفى الزهراء: نظام إدارة مستشفى متكامل — مرضى، مواعيد، عيادات، صيدلية، مختبر، أشعة، فوترة وتنويم، يعمل محليًا دون إنترنت مع مزامنة لحظية.">
@@ -25,6 +26,9 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}
 .login-body{padding:24px 28px 28px;display:grid;gap:13px}
 .login-body label{font-size:13px;font-weight:850;color:#33506e}.login-body label span{display:block;margin-bottom:6px}
 .login-err{background:#0b3d91;color:#fff;border-radius:12px;padding:10px 13px;font-weight:800;font-size:14px;display:none}
+.login-ok{background:#dbeafe;color:#082a66;border:2px solid #0b3d91;border-radius:12px;padding:10px 13px;font-weight:850;font-size:14px;display:none;line-height:1.8}
+.pending-card{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:rgba(219,234,254,.75);border:2px solid #0b3d91;border-radius:16px;padding:13px;margin-bottom:10px}
+.pending-card .grow{flex:1;min-width:200px}
 .login-hint{color:var(--muted);font-size:13px;text-align:center;line-height:1.8}
 /* التخطيط */
 #appView{display:none;min-height:100dvh}
@@ -36,6 +40,7 @@ aside{background:linear-gradient(180deg,rgba(8,42,102,.92),rgba(11,61,145,.88) 6
 nav{display:grid;gap:4px}
 nav button{display:flex;gap:10px;align-items:center;width:100%;text-align:start;background:none;border:0;color:#dbeafe;padding:11px 12px;border-radius:12px;font-weight:800;font-size:15px}
 nav button:hover{background:rgba(255,255,255,.08)}nav button.on{background:linear-gradient(145deg,#ffffff,#bfdbfe);color:#0b3d91;border:1px solid rgba(255,255,255,.7)}
+.btn .cnt{background:#fff;color:#0b3d91;border-radius:999px;padding:1px 9px;font-size:13px;font-weight:900}
 nav .cnt{margin-inline-start:auto;background:rgba(255,255,255,.16);border-radius:999px;padding:1px 9px;font-size:12px}
 nav button.on .cnt{background:rgba(11,61,145,.16)}
 .userbox{margin-top:16px;border-top:1px solid rgba(255,255,255,.14);padding-top:14px;display:grid;gap:8px}
@@ -219,7 +224,23 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <label><span>اسم المستخدم</span><input class="field" id="liUser" autocomplete="username" required placeholder="admin"></label>
       <label><span>كلمة المرور</span><input class="field" id="liPass" type="password" autocomplete="current-password" required placeholder="••••••••"></label>
       <button class="btn btn-gold" style="padding:14px;font-size:17px" id="loginBtn">تسجيل الدخول</button>
+      <button type="button" class="btn btn-light" id="showRegisterBtn">🆕 إنشاء حساب جديد</button>
       <button type="button" class="btn btn-light" id="langBtnLogin">English</button><div class="login-hint" id="loginHint">يعمل على الشبكة المحلية دون إنترنت، والمزامنة لحظية بين الأجهزة.</div>
+    </form>
+    <form class="login-body" id="registerForm" style="display:none">
+      <div class="login-ok" id="registerOk"></div>
+      <div class="login-err" id="registerErr"></div>
+      <label><span data-reg="name">الاسم الكامل</span><input class="field" id="rgName" required autocomplete="name"></label>
+      <label><span data-reg="username">اسم المستخدم (إنجليزي)</span><input class="field" id="rgUser" dir="ltr" required autocomplete="username" placeholder="doctor1"></label>
+      <label><span data-reg="specialty">التخصص</span><input class="field" id="rgSpecialty" placeholder="مثال: باطنية"></label>
+      <label><span data-reg="whatsapp">رقم واتساب</span><input class="field" id="rgWhatsapp" dir="ltr" inputmode="tel" placeholder="+2499xxxxxxxx"></label>
+      <label><span data-reg="call">رقم المكالمات</span><input class="field" id="rgCall" dir="ltr" inputmode="tel" placeholder="+2499xxxxxxxx"></label>
+      <label><span data-reg="role">الدور المطلوب</span><select class="field" id="rgRole"></select></label>
+      <label><span data-reg="password">كلمة المرور</span><input class="field" id="rgPass" type="password" required autocomplete="new-password" placeholder="6 أحرف على الأقل"></label>
+      <label><span data-reg="confirm">تأكيد كلمة المرور</span><input class="field" id="rgPass2" type="password" required autocomplete="new-password" placeholder="••••••••"></label>
+      <button class="btn btn-gold" style="padding:14px;font-size:17px" id="registerBtn">إرسال طلب الانضمام</button>
+      <button type="button" class="btn btn-light" id="showLoginBtn">رجوع لتسجيل الدخول</button>
+      <div class="login-hint" id="registerHint">أنشئ حسابك بنفسك، والأدمن يوافق ويحدد دورك وصلاحياتك. لا دخول قبل الموافقة.</div>
     </form>
   </div>
 </section>
@@ -234,9 +255,12 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
       <button class="btn btn-light btn-sm" id="langBtn">English</button><button class="btn btn-light btn-sm" id="soundBtn">🔔 الصوت: يعمل</button>
       <button class="btn btn-light btn-sm" id="photoBtn" style="display:none">🖼️ صورة بروفايل المستشفى</button>
       <button class="btn btn-light btn-sm" id="soundsBtn" style="display:none">🎵 تغيير الأصوات</button>
+      <button class="btn btn-gold" id="announceBtn" style="display:none;padding:13px;font-size:16px">📢 إشعار عام لكل المستخدمين</button>
+      <button class="btn btn-gold" id="msgBtnSide" style="padding:13px;font-size:16px">💬 المراسلة <span class="cnt" id="msgBadgeSide" style="display:none"></span></button>
       <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
+      <div class="user-meta" style="text-align:center">مستشفى الزهراء • إصدار 2027-01-01 — تسجيل ذاتي وموافقة الأدمن</div>
     </div>
   </aside>
   <main>
@@ -245,7 +269,7 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
         <button class="btn btn-light menuBtn" id="menuBtn">☰</button>
         <div><h2 id="pageTitle">لوحة القيادة</h2><div class="sub" id="pageSub"></div></div>
       </div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="profile-chip" id="profileChip"><div class="avatar sm" id="topAvatar">✚</div><div class="pc-txt"><b id="topName"></b><small id="topRole"></small></div></div><div class="conn off" id="conn">🔴 غير متصل</div></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn-gold" id="msgBtnTop" style="padding:11px 18px;font-size:16px">💬 المراسلة <span class="cnt" id="msgBadgeTop" style="display:none"></span></button><div class="profile-chip" id="profileChip"><div class="avatar sm" id="topAvatar">✚</div><div class="pc-txt"><b id="topName"></b><small id="topRole"></small></div></div><div class="conn off" id="conn">🔴 غير متصل</div></div>
     </div>
     <div id="content"></div>
   </main>
@@ -308,6 +332,10 @@ const ENF={'اسم المريض':'Patient name','العمر':'Age','الجنس':
 const L=(ar,en)=>lang==='en'?en:ar;
 const mTitle=k=>lang==='en'?(EN[k]||MODULES[k].title):MODULES[k].title;
 const fLabel=(col,k)=>{const a=fieldLabel(col,k);return lang==='en'?(ENF[a]||a):a;};
+const ROLE_EN={admin:'System admin',doctor:'Doctor',nurse:'Nurse',pharmacist:'Pharmacist',lab:'Lab technician',radiology:'Radiology technician',reception:'Reception',accountant:'Accountant'};
+const roleLabel=r=>lang==='en'?(ROLE_EN[r]||ROLES[r]||r):(ROLES[r]||r);
+function fillRegRoles(){const sel=document.querySelector('#rgRole');if(!sel)return;const cur=sel.value||'reception';
+ sel.innerHTML=Object.keys(ROLES).filter(r=>r!=='admin').map(r=>`<option value="${r}" ${r===cur?'selected':''}>${roleLabel(r)}</option>`).join('');}
 function applyLang(){
  document.documentElement.lang=lang;document.documentElement.dir=lang==='en'?'ltr':'rtl';
  document.title=lang==='en'?'Al-Zahraa Hospital — Hospital Management System':'مستشفى الزهراء — نظام إدارة المستشفى';
@@ -321,6 +349,13 @@ function applyLang(){
  if(labels[0])labels[0].textContent=L('اسم المستخدم','Username');
  if(labels[1])labels[1].textContent=L('كلمة المرور','Password');
  $('#loginBtn').textContent=L('تسجيل الدخول','Sign in');
+ const srb=$('#showRegisterBtn');if(srb)srb.textContent=L('🆕 إنشاء حساب جديد','🆕 Create a new account');
+ const slb=$('#showLoginBtn');if(slb)slb.textContent=L('رجوع لتسجيل الدخول','Back to sign in');
+ const rgb=$('#registerBtn');if(rgb)rgb.textContent=L('إرسال طلب الانضمام','Send join request');
+ const rgh=$('#registerHint');if(rgh)rgh.textContent=L('أنشئ حسابك بنفسك، والأدمن يوافق ويحدد دورك وصلاحياتك. لا دخول قبل الموافقة.','Create your own account; the admin approves and sets your role and permissions. No sign-in before approval.');
+ const REG={name:['الاسم الكامل','Full name'],username:['اسم المستخدم (إنجليزي)','Username (English)'],specialty:['التخصص','Specialty'],whatsapp:['رقم واتساب','WhatsApp number'],call:['رقم المكالمات','Call number'],role:['الدور المطلوب','Requested role'],password:['كلمة المرور','Password'],confirm:['تأكيد كلمة المرور','Confirm password']};
+ $$('[data-reg]').forEach(el=>{const t=REG[el.dataset.reg];if(t)el.textContent=L(t[0],t[1]);});
+ fillRegRoles();
  $('#loginHint').textContent=L('يعمل على الشبكة المحلية دون إنترنت، والمزامنة لحظية بين الأجهزة.','Works on the local network without internet, with instant sync between devices.');
  const brand=document.querySelector('.brand b'),bs=document.querySelector('.brand small');
  if(brand)brand.textContent=L('مستشفى الزهراء','Al-Zahraa Hospital');
@@ -434,19 +469,66 @@ async function api(path,opts={}){
  return body;
 }
 
+/* إنشاء حساب ذاتي: طلب معلّق حتى موافقة الأدمن */
+function showRegister(on){$('#loginForm').style.display=on?'none':'';$('#registerForm').style.display=on?'':'none';
+ const e=$('#registerErr');if(e)e.style.display='none';}
+$('#showRegisterBtn').onclick=()=>{ensureAudio();showRegister(true);};
+$('#showLoginBtn').onclick=()=>showRegister(false);
+function showRegisterErr(m){const e=$('#registerErr');e.textContent=m;e.style.display='block';
+ const card=$('#loginCard');card.classList.remove('shake');void card.offsetWidth;card.classList.add('shake');chime('error');}
+$('#registerForm').addEventListener('submit',async e=>{
+ e.preventDefault();ensureAudio();
+ const btn=$('#registerBtn');
+ const payload={name:$('#rgName').value.trim(),username:$('#rgUser').value.trim().toLowerCase(),
+  specialty:$('#rgSpecialty').value.trim(),whatsapp:$('#rgWhatsapp').value.trim(),callPhone:$('#rgCall').value.trim(),
+  role:$('#rgRole').value,password:$('#rgPass').value};
+ if(payload.password!==$('#rgPass2').value){showRegisterErr(L('كلمتا المرور غير متطابقتين','Passwords do not match'));return;}
+ if(payload.password.length<6){showRegisterErr(L('كلمة المرور 6 أحرف على الأقل','Password must be at least 6 characters'));return;}
+ btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+L('جاري إرسال الطلب…','Sending request…');
+ const done=msg=>{const ok=$('#registerOk');ok.textContent='✅ '+msg;ok.style.display='block';chime('success');
+  $('#rgPass').value='';$('#rgPass2').value='';
+  setTimeout(()=>{showRegister(false);const le=$('#loginErr');le.textContent='⏳ '+msg;le.style.display='block';
+   $('#liUser').value=payload.username;},1600);};
+ try{
+  const r=await api('/register',{method:'POST',body:JSON.stringify(payload)});
+  done(r.message||L('تم إرسال طلبك — حسابك بانتظار موافقة الأدمن','Request sent — your account awaits admin approval'));
+ }catch(err){
+  if(err instanceof TypeError||err.status===404||err.status===405){ /* وضع محلي: الطلب على هذا الجهاز فقط */
+   if(!/^[a-z0-9_.-]{3,32}$/.test(payload.username)){showRegisterErr(L('اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل','Username: English letters and digits, at least 3 characters'));}
+   else if((payload.whatsapp&&!/^\+?[0-9]{7,15}$/.test(payload.whatsapp.replace(/[^+0-9]/g,'')))||(payload.callPhone&&!/^\+?[0-9]{7,15}$/.test(payload.callPhone.replace(/[^+0-9]/g,'')))){showRegisterErr(L('رقم الهاتف غير صحيح','Invalid phone number'));}
+   else{localDB.seed();const users=localDB.users;
+   const ex=users.find(x=>x.username===payload.username);
+   if(ex&&(ex.status||'approved')!=='rejected'){showRegisterErr((ex.status==='pending')
+     ?L('طلبك مسجل من قبل وبانتظار موافقة الأدمن','Your request is already registered and awaiting admin approval')
+     :L('اسم المستخدم موجود من قبل','Username already exists'));}
+   else{const rec={id:ex?ex.id:uid(),username:payload.username,name:payload.name,role:payload.role,
+     password:await sha(payload.password),active:false,status:'pending',avatar:'',
+     specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone};
+    if(ex)Object.assign(ex,rec);else users.push(rec);
+    localDB.users=users;
+    done(L('تم إرسال طلبك — حسابك بانتظار موافقة الأدمن، وستدخل بعد الموافقة بنفس اسم المستخدم وكلمة المرور','Request sent — your account awaits admin approval; sign in after approval with the same username and password'));}
+   }
+  }else showRegisterErr(err.message);
+ }finally{btn.disabled=false;btn.textContent=L('إرسال طلب الانضمام','Send join request');}
+});
+
 /* تسجيل الدخول */
 $('#loginForm').addEventListener('submit',async e=>{
  e.preventDefault();const btn=$('#loginBtn');btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+L('جاري الدخول…','Signing in…');ensureAudio();
  const username=$('#liUser').value.trim().toLowerCase(),password=$('#liPass').value;
  try{
   const r=await api('/login',{method:'POST',body:JSON.stringify({username,password})});
-  token=r.token;localStorage.setItem('zahraa_token',token);me=r.user;writeCols=r.write||[];localMode=false;
+  token=r.token;localStorage.setItem('zahraa_token',token);me=r.user;writeCols=r.write||[];localMode=false;window._pendingCount=r.pendingCount||0;
   await loginSuccess();await enterApp();
  }catch(err){
   if(err instanceof TypeError||err.status===404||err.status===405){ /* لا سيرفر (GitHub Pages): وضع محلي */
-   localDB.seed();const hp=await sha(password);const u=localDB.users.find(x=>x.username===username&&(x.password===hp||x.password===password)&&x.active);
+   localDB.seed();const hp=await sha(password);const cand=localDB.users.find(x=>x.username===username&&(x.password===hp||x.password===password));
+   if(cand&&(cand.status||'approved')==='pending'){showLoginErr(L('حسابك بانتظار موافقة الأدمن — لا دخول قبل الموافقة','Your account awaits admin approval — no sign-in before approval'));}
+   else if(cand&&(cand.status||'approved')==='rejected'){showLoginErr(L('طلب انضمامك رفضه الأدمن — راجعه أو أنشئ حسابًا من جديد','Your join request was rejected by the admin'));}
+   else if(cand&&!cand.active){showLoginErr(L('حسابك معطَّل — راجع الأدمن','Your account is disabled — see the admin'));}
+   const u=cand&&cand.active&&(cand.status||'approved')==='approved'?cand:null;
    if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);localMode=true;state=localDB.data;await loginSuccess();await enterApp();}
-   else showLoginErr('اسم المستخدم أو كلمة المرور غير صحيحة');
+   else if(!cand)showLoginErr(L('اسم المستخدم أو كلمة المرور غير صحيحة','Wrong username or password'));
   }else showLoginErr(err.message);
  }finally{btn.disabled=false;btn.textContent=L('تسجيل الدخول','Sign in');}
 });
@@ -460,10 +542,10 @@ async function loginSuccess(){
 async function enterApp(){
  $('#loginView').style.display='none';$('#appView').style.display='block';
  $('#whoName').textContent=me.name;$('#whoRole').textContent=(me.roleLabel||ROLES[me.role])+' • '+me.username;
- applyBranding();applyMeAvatar();$('#photoBtn').style.display=me.role==='admin'?'':'none';$('#soundsBtn').style.display=me.role==='admin'?'':'none';
+ applyBranding();applyMeAvatar();$('#photoBtn').style.display=me.role==='admin'?'':'none';$('#soundsBtn').style.display=me.role==='admin'?'':'none';$('#announceBtn').style.display=me.role==='admin'?'':'none';
  $('#soundBtn').textContent=soundOn?'🔔 الصوت: يعمل':'🔕 الصوت: صامت';
- buildNav();refreshChatUsers(false);
- if(localMode){setConn('🟠 وضع محلي — هذا الجهاز فقط','local');render();return;}
+ buildNav();refreshChatUsers(false);loadAnnouncements();
+ if(localMode){window._pendingCount=me.role==='admin'?(localDB.users||[]).filter(u=>u.status==='pending').length:0;buildNav();setConn('🟠 وضع محلي — هذا الجهاز فقط','local');render();return;}
  try{const r=await api('/state');state=r.state;}catch{}
  connectSocket();flushQueue();render();if(me.mustChange){toast('🔐 غيّر كلمة مرور الأدمن الأولى الآن');$('#passBtn').click();}
 }
@@ -480,7 +562,15 @@ function connectSocket(){
   if(ev.by&&ev.by!==me.name)toast(`${MODULES[ev.collection].icon} ${ev.action==='delete'?'حُذف عنصر من':'إضافة/تعديل في'} ${MODULES[ev.collection].title} — بواسطة ${ev.by}`);
   buildNav();render();
  });
- socket.on('h:users',()=>{if(page==='users')renderUsers();});
+ socket.on('h:users',ev=>{if(ev&&typeof ev.pendingCount==='number'){window._pendingCount=ev.pendingCount;buildNav();}
+  if(page==='users')renderUsers();});
+ socket.on('h:registration',ev=>{
+  if(!me||me.role!=='admin')return;
+  window._pendingCount=(ev&&typeof ev.pendingCount==='number')?ev.pendingCount:(window._pendingCount||0)+1;
+  buildNav();
+  toast('🆕 '+L('طلب انضمام جديد بانتظار موافقتك','New join request awaiting your approval')+': '+((ev&&ev.user&&ev.user.name)||'')+' ('+roleLabel(ev&&ev.user&&ev.user.role)+')');
+  if(page==='users')renderUsers();
+ });
  socket.on('h:message',m=>{
   if(m.toId===me.id){
    window._unreadTotal=(window._unreadTotal||0)+1;buildNav();chime('message');
@@ -489,6 +579,7 @@ function connectSocket(){
   }else if(m.fromId===me.id&&page==='messages'&&window._chatWith===m.toId)appendMessage(m);
   if(page==='messages')refreshChatUsers(false);
  });
+ socket.on('h:announcement',a=>{if(a&&a.fromId!==me.id)showAnnouncement(a);else if(a){window._announcements=[a,...(window._announcements||[]).filter(x=>x.id!==a.id)];if(page==='messages')renderMessages(true);}});
  socket.on('h:branding',b=>{branding={avatar:(b&&b.avatar)||'',sounds:(b&&b.sounds)||branding.sounds||{}};localStorage.setItem('zahraa_sounds',JSON.stringify(branding.sounds));applyBranding();applyMeAvatar();
   if(!b||b.by!==me.name)toast('🖼️ حُدّثت صورة بروفايل المستشفى');});
  socket.on('h:profile',p=>{
@@ -523,6 +614,47 @@ async function flushQueue(){
 }
 $('#logoutBtn').onclick=async()=>{try{if(!localMode)await api('/logout',{method:'POST'});}catch{}
  token='';localStorage.removeItem('zahraa_token');localStorage.removeItem('zahraa_queue');if(socket)socket.disconnect();location.reload();};
+$('#msgBtnTop').onclick=openMessages;$('#msgBtnSide').onclick=openMessages;
+window._announcements=[];
+async function loadAnnouncements(){
+ try{
+  if(localMode)window._announcements=JSON.parse(localStorage.getItem('zahraa_announcements')||'[]');
+  else window._announcements=(await api('/announcements')).announcements||[];
+ }catch{}
+ if(page==='messages')renderMessages(true);
+}
+function showAnnouncement(a){
+ window._announcements=[a,...(window._announcements||[]).filter(x=>x.id!==a.id)];
+ chime('message');
+ $('#dlgBody').innerHTML=`<h2>📢 ${esc(a.title)}</h2>
+  <p>${L('إشعار عام من','Announcement from')} ${esc(a.fromName||'')} • ${esc(String(a.createdAt||'').slice(0,16).replace('T',' '))}</p>
+  <div class="panel" style="white-space:pre-wrap;line-height:2;font-size:16px">${esc(a.body||'')}</div>
+  <div class="modal-actions"><button class="btn btn-gold" style="flex:1;padding:13px" onclick="document.querySelector('#dlg').close()">${L('تم، فهمت','Got it')}</button></div>`;
+ const d=$('#dlg');if(!d.open)d.showModal();
+ if(page==='messages')renderMessages(true);
+}
+$('#announceBtn').onclick=()=>{
+ $('#dlgBody').innerHTML=`<h2>📢 ${L('إشعار عام لكل المستخدمين','Announcement to all users')}</h2>
+ <p>${L('يصل فورًا لكل مستخدم مسجل مع صوت، ويُحفظ في سجل الإشعارات بقسم المراسلة.','Reaches every registered user instantly with sound, and is saved in the announcements log in Messages.')}</p>
+ <form class="form" id="announceForm">
+  <label class="wide"><span>${L('عنوان الإشعار','Announcement title')}</span><input class="field" name="title" required maxlength="160" placeholder="${L('مثال: اجتماع الكادر اليوم','e.g. Staff meeting today')}"></label>
+  <label class="wide"><span>${L('نص الرسالة','Message')}</span><textarea class="field" name="body" rows="5" maxlength="4000"></textarea></label>
+  <div class="modal-actions wide"><button class="btn btn-gold" style="flex:1;padding:13px">📢 ${L('إرسال لكل المستخدمين الآن','Send to all users now')}</button>
+  <button type="button" class="btn btn-light" onclick="document.querySelector('#dlg').close()">${L('إلغاء','Cancel')}</button></div></form>`;
+ $('#dlg').showModal();
+ $('#announceForm').onsubmit=async e=>{
+  e.preventDefault();const f=e.target.elements;
+  const payload={title:f.title.value.trim(),body:f.body.value.trim()};
+  try{
+   if(localMode){const a={id:uid(),fromId:me.id,fromName:me.name,...payload,createdAt:new Date().toISOString()};
+    window._announcements=[a,...(window._announcements||[])];
+    localStorage.setItem('zahraa_announcements',JSON.stringify(window._announcements.slice(0,50)));}
+   else await api('/announce',{method:'POST',body:JSON.stringify(payload)});
+   $('#dlg').close();toast('📢 '+L('أُرسل الإشعار العام لكل المستخدمين','Announcement sent to all users'));
+   if(page==='messages')renderMessages(true);
+  }catch(err){toast('⚠️ '+err.message,true);}
+ };
+};
 $('#soundBtn').onclick=()=>{soundOn=!soundOn;localStorage.setItem('zahraa_sound',soundOn?'1':'0');
  $('#soundBtn').textContent=soundOn?'🔔 الصوت: يعمل':'🔕 الصوت: صامت';if(soundOn)beep();};
 $('#langBtn').onclick=toggleLang;$('#langBtnLogin').onclick=toggleLang;
@@ -546,16 +678,22 @@ $('#overlay').onclick=closeSide;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSide();const d=$('#dlg');if(d.open)d.close();}});
 
 /* التنقل */
-function buildNav(){
+function openMessages(){page='messages';searchQ='';filterQ='';if(window.innerWidth<=880)closeSide();buildNav();render();}
+function syncMsgBadges(){const n=window._unreadTotal||0;
+ ['msgBadgeTop','msgBadgeSide'].forEach(id=>{const b=document.getElementById(id);if(b){b.textContent=n;b.style.display=n?'':'none';}});
+ const t=$('#msgBtnTop'),sd=$('#msgBtnSide');
+ if(t)t.firstChild.textContent='💬 '+L('المراسلة ','Messages ');
+ if(sd)sd.firstChild.textContent='💬 '+L('المراسلة ','Messages ');}
+function buildNav(){syncMsgBadges();
  $('#nav').innerHTML=NAV.filter(([k])=>k!=='users'||me.role==='admin').map(([k,icon,title])=>{
-  const cnt=MODULES[k]?state[k].length:(k==='messages'&&window._unreadTotal?window._unreadTotal:'');
+  const cnt=MODULES[k]?state[k].length:(k==='messages'&&window._unreadTotal?window._unreadTotal:(k==='users'&&me&&me.role==='admin'&&window._pendingCount?window._pendingCount:''));
   return `<button data-page="${k}" class="${page===k?'on':''}">${icon} ${lang==='en'?(EN[k]||title):title}${cnt!==''?`<span class="cnt">${cnt}</span>`:''}</button>`;
  }).join('');
  $$('#nav button').forEach(b=>b.onclick=()=>{page=b.dataset.page;searchQ='';filterQ='';if(window.innerWidth<=880)closeSide();buildNav();render();});
 }
 function render(){
  const c=$('#content');c.classList.remove('page-in');void c.offsetWidth;c.classList.add('page-in');
- const titles={dashboard:['لوحة القيادة','نظرة شاملة على مستشفى الزهراء اليوم'],profile:[L('👤 بروفايلي','👤 My Profile'),L('صورتك واسمك وتخصصك وأرقامك تظهر في كل التطبيق','Your photo, name, specialty and numbers appear across the app')],devices:[L('📱 ربط الأجهزة','📱 Connect Devices'),L('ادعُ باقي الأجهزة بمسح QR أو نسخ رابط الانضمام','Invite other devices by scanning the QR or copying the join link')],messages:[L('💬 المراسلة','💬 Messages'),L('راسل أي شخص مسجل في النظام وأرسل كل أنواع الملفات','Message any registered user and send every file type')],reports:['التقارير','مؤشرات التشغيل والمالية'],users:['المستخدمون والصلاحيات','الأدمن يضيف المستخدمين ويدير أدوارهم']};
+ const titles={dashboard:['لوحة القيادة','نظرة شاملة على مستشفى الزهراء اليوم'],profile:[L('👤 بروفايلي','👤 My Profile'),L('صورتك واسمك وتخصصك وأرقامك تظهر في كل التطبيق','Your photo, name, specialty and numbers appear across the app')],devices:[L('📱 ربط الأجهزة','📱 Connect Devices'),L('ادعُ باقي الأجهزة بمسح QR أو نسخ رابط الانضمام','Invite other devices by scanning the QR or copying the join link')],messages:[L('💬 المراسلة','💬 Messages'),L('راسل أي شخص مسجل في النظام وأرسل كل أنواع الملفات','Message any registered user and send every file type')],reports:['التقارير','مؤشرات التشغيل والمالية'],users:['المستخدمون والصلاحيات','طلبات الانضمام والموافقة، والإضافة اليدوية، وإدارة الأدوار']};
  if(MODULES[page]){$('#pageTitle').textContent=MODULES[page].icon+' '+mTitle(page);$('#pageSub').textContent=MODULES[page].sub;renderModule(page);}
  else{$('#pageTitle').textContent=titles[page][0];$('#pageSub').textContent=titles[page][1];
   if(page==='dashboard')renderDashboard();else if(page==='profile')renderProfile();else if(page==='devices')renderDevices();else if(page==='messages')renderMessages();else if(page==='reports')renderReports();else if(page==='users')renderUsers();}
@@ -729,18 +867,30 @@ async function renderUsers(){
  $('#content').innerHTML='<div class="panel"><div class="empty"><b>جاري تحميل المستخدمين…</b></div></div>';
  let users=[];
  try{
-  if(localMode){localDB.seed();users=localDB.users.map(u=>({...u,roleLabel:ROLES[u.role],avatar:u.avatar||''}));}
+  if(localMode){localDB.seed();users=localDB.users.map(u=>({...u,status:u.status||'approved',roleLabel:ROLES[u.role],avatar:u.avatar||''}));}
   else users=(await api('/users')).users;
  }catch(e){if(page==='users')$('#content').innerHTML=`<div class="panel"><div class="empty"><b>${esc(e.message)}</b></div></div>`;return;}
  if(page!=='users')return;
+ const pending=users.filter(u=>(u.status||'approved')==='pending');
+ window._pendingCount=pending.length;buildNav();
  $('#content').innerHTML=`
- <div class="toolbar" style="grid-template-columns:1fr auto"><div style="color:var(--muted);font-weight:750">الأدمن يضيف مستخدمين ويدير أدوارهم وصلاحياتهم. كل دور يكتب في أقسامه فقط.</div>
- <button class="btn btn-gold" onclick="editUser()">+ إضافة مستخدم</button></div>
+ <div class="toolbar" style="grid-template-columns:1fr auto"><div style="color:var(--muted);font-weight:750">${L('كل فرد ينشئ حسابه بنفسه وأنت توافق وتحدد دوره، أو تضيفه يدويًا. كل دور يكتب في أقسامه فقط.','Each person creates their own account and you approve and set their role, or add them manually. Each role writes only in its sections.')}</div>
+ <button class="btn btn-gold" onclick="editUser()">+ ${L('إضافة مستخدم يدويًا','Add user manually')}</button></div>
+ ${pending.length?`<div class="panel"><h3>🆕 ${L('طلبات انضمام بانتظار موافقتك','Join requests awaiting your approval')} (${pending.length})</h3>
+ ${pending.map(u=>`<div class="pending-card"><div class="avatar">${avatarInner(u.avatar,u.name)}</div>
+  <div class="grow"><b>${esc(u.name)}</b> <span class="user-meta" dir="ltr">@${esc(u.username)}</span>
+  <div class="user-meta">${esc(u.specialty||'')} ${u.specialty?'•':''} ${L('الدور المطلوب','Requested role')}: ${esc(roleLabel(u.role))}</div>
+  <div style="margin-top:5px">${contactBtns(u)}</div></div>
+  <label style="min-width:170px"><span class="user-meta">${L('الدور والصلاحيات عند الموافقة','Role & permissions on approval')}</span>
+  <select class="field" id="approveRole-${esc(u.id)}">${['reception','doctor','nurse','pharmacist','lab','radiology','accountant','admin'].map(r=>`<option value="${r}" ${(Object.hasOwn(ROLES,u.role)&&u.role!=='admin'?u.role:'reception')===r?'selected':''}>${roleLabel(r)}</option>`).join('')}</select></label>
+  <button class="btn btn-gold" onclick="approveUser('${esc(u.id)}')">✅ ${L('موافقة','Approve')}</button>
+  <button class="btn btn-red" onclick='rejectUser(${JSON.stringify(u.id)},${JSON.stringify(u.username)})'>✕ ${L('رفض','Reject')}</button>
+ </div>`).join('')}</div>`:''}
  <div class="panel"><div class="tblwrap"><table><thead><tr><th>الصورة</th><th>الاسم والتخصص</th><th>اسم المستخدم</th><th>الدور</th><th>التواصل</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>
  ${users.map(u=>`<tr><td><div class="avatar sm">${avatarInner(u.avatar,u.name)}</div></td><td><b>${esc(u.name)}</b><div class="user-meta">${esc(u.specialty||'')}</div></td><td dir="ltr" style="text-align:end">${esc(u.username)}</td><td>${pill(u.roleLabel||ROLES[u.role])}</td>
- <td>${contactBtns(u)||'<span class="user-meta">—</span>'}</td><td>${u.active?pill('نشط'):pill('معطل')}</td>
+ <td>${contactBtns(u)||'<span class="user-meta">—</span>'}</td><td>${(u.status||'approved')==='pending'?pill(L('بانتظار الموافقة','Pending approval')):(u.status==='rejected'?pill(L('مرفوض','Rejected')):(u.active?pill(L('نشط','Active')):pill(L('معطل','Disabled'))))}</td>
  <td style="white-space:nowrap"><button class="btn btn-light btn-sm" onclick='editUser(${JSON.stringify(u.id)})'>تعديل</button>
- ${u.id!==me.id?`<button class="btn btn-red btn-sm" onclick="delUser('${u.id}','${esc(u.username)}')">حذف</button>`:''}</td></tr>`).join('')}
+ ${u.id!==me.id?`<button class="btn btn-red btn-sm" onclick='delUser(${JSON.stringify(u.id)},${JSON.stringify(u.username)})'>حذف</button>`:''}</td></tr>`).join('')}
  </tbody></table></div></div>
  <div class="panel"><h3>صلاحيات الكتابة حسب الدور</h3><div class="tblwrap"><table><thead><tr><th>الدور</th><th>يكتب في</th></tr></thead><tbody>
  ${Object.entries(ROLES).map(([r,label])=>`<tr><td><b>${label}</b></td><td>${r==='admin'?'كل الأقسام + إدارة المستخدمين':{doctor:'الزيارات، الوصفات، المختبر، الأشعة، التنويم، الطوارئ، المواعيد',nurse:'الزيارات، التنويم، الطوارئ، الأسرة، المواعيد',pharmacist:'الصيدلية والمخزون، الوصفات',lab:'المختبر',radiology:'الأشعة',reception:'المرضى، المواعيد، الطوارئ، التنويم',accountant:'الفواتير، المدفوعات'}[r]}</td></tr>`).join('')}
@@ -786,13 +936,34 @@ window.editUser=function(id){
     if(payload.password&&payload.password.length<6)throw new Error('كلمة المرور 6 أحرف على الأقل');
     if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});if(photoChanged)x.avatar=photoData;if(x.id===me.id){Object.assign(me,{avatar:x.avatar||'',name:x.name,specialty:x.specialty,whatsapp:x.whatsapp,callPhone:x.callPhone});applyMeAvatar();}if(payload.password)x.password=await sha(payload.password);}
     else{if(users.some(y=>y.username===payload.username.toLowerCase()))throw new Error('اسم المستخدم موجود من قبل');
-     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,avatar:photoData,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});}
+     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,status:'approved',avatar:photoData,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});}
     localDB.users=users;
    }else if(id)await api('/users/'+id,{method:'PUT',body:JSON.stringify(payload)});
    else await api('/users',{method:'POST',body:JSON.stringify(payload)});
    $('#dlg').close();toast('✅ تم حفظ المستخدم');renderUsers();
   }catch(err){toast('⚠️ '+err.message,true);}
  };
+};
+window.approveUser=async function(id){
+ const sel=document.getElementById('approveRole-'+id);const role=sel?sel.value:'reception';
+ try{
+  if(localMode){const users=localDB.users;const x=users.find(y=>y.id===id);
+   if(!x||x.status!=='pending')throw new Error(L('هذا الحساب ليس طلب انضمام معلّقًا','Not a pending join request'));
+   Object.assign(x,{status:'approved',active:true,role,mustChange:false});localDB.users=users;}
+  else await api('/users/'+id+'/approve',{method:'POST',body:JSON.stringify({role})});
+  toast('✅ '+L('تمت الموافقة — يقدر يدخل الآن بدوره وصلاحياته','Approved — they can sign in now with their role and permissions'));
+  renderUsers();
+ }catch(e){toast('⚠️ '+e.message,true);}
+};
+window.rejectUser=async function(id,username){
+ if(!confirm(L('رفض طلب انضمام ','Reject join request ')+username+'؟'))return;
+ try{
+  if(localMode){const users=localDB.users;const x=users.find(y=>y.id===id);
+   if(!x||x.status!=='pending')throw new Error(L('هذا الحساب ليس طلب انضمام معلّقًا','Not a pending join request'));
+   Object.assign(x,{status:'rejected',active:false});localDB.users=users;}
+  else await api('/users/'+id+'/reject',{method:'POST',body:'{}'});
+  toast('✕ '+L('رُفض طلب الانضمام','Join request rejected'));renderUsers();
+ }catch(e){toast('⚠️ '+e.message,true);}
 };
 window.delUser=async function(id,username){
  if(!confirm('حذف المستخدم '+username+' نهائيًا؟'))return;
@@ -918,6 +1089,10 @@ async function renderMessages(keepThread){
  if(!window._chatWith&&users.length)window._chatWith=users[0].id;
  const other=users.find(u=>u.id===window._chatWith);
  $('#content').innerHTML=`
+ ${(window._announcements&&window._announcements.length)?`<div class="panel"><h3>📢 ${L('إشعارات عامة من الأدمن','Announcements from the admin')}</h3>
+  ${window._announcements.slice(0,10).map(a=>`<div class="pending-card"><div class="grow"><b>${esc(a.title)}</b>
+   <div class="user-meta">${esc(a.fromName||'')} • ${esc(String(a.createdAt||'').slice(0,16).replace('T',' '))}</div>
+   ${a.body?`<div style="white-space:pre-wrap;line-height:1.9;margin-top:4px">${esc(a.body)}</div>`:''}</div></div>`).join('')}</div>`:''}
  <div class="msg-grid">
   <div class="panel"><h3>👥 ${L('المسجلون في النظام','Registered users')} (${users.length})</h3>
    <div class="msg-users">${users.length?users.map(u=>`
@@ -925,7 +1100,7 @@ async function renderMessages(keepThread){
      <div class="avatar sm">${avatarInner(u.avatar,u.name)}</div>
      <div style="flex:1"><b>${esc(u.name)}</b><small>${esc(userMeta(u))}</small><div style="margin-top:5px">${contactBtns(u,true)}</div></div>
      ${u.unread?`<span class="unread">${u.unread}</span>`:''}
-    </div>`).join(''):`<div class="empty"><b>${L('لا مستخدمين آخرين بعد','No other users yet')}</b>${L('الأدمن يضيف المستخدمين من قسم المستخدمون والصلاحيات.','The admin adds users from Users & Permissions.')}</div>`}
+    </div>`).join(''):`<div class="empty"><b>${L('لا مستخدمين آخرين بعد','No other users yet')}</b>${L('كل فرد ينشئ حسابه من شاشة الدخول والأدمن يوافق عليه.','Each person creates an account from the sign-in screen and the admin approves it.')}</div>`}
    </div></div>
   <div class="panel">
    ${other?`<div class="who-row" style="margin-bottom:12px"><div class="avatar">${avatarInner(other.avatar,other.name)}</div>
@@ -1129,7 +1304,7 @@ applyLang();
 /* استئناف جلسة محفوظة */
 (async()=>{
  if(!token)return;
- try{const r=await api('/me');me=r.user;writeCols=r.write||[];localMode=false;await enterApp();}
+ try{const r=await api('/me');me=r.user;writeCols=r.write||[];localMode=false;window._pendingCount=r.pendingCount||0;await enterApp();}
  catch(e){if(e.status===401){token='';localStorage.removeItem('zahraa_token');} /* انقطاع مؤقت لا يمسح الجلسة ولا الطابور */}
 })();
 

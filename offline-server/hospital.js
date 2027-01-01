@@ -24,7 +24,8 @@ const WRITE = {
   reception: ['patients','appointments','emergencies','admissions'],
   accountant: ['invoices','payments'],
 };
-const canWrite = (role, col) => (WRITE[role] || []).includes(col);
+const validRole = r => typeof r === 'string' && Object.hasOwn(ROLES, r);
+const canWrite = (role, col) => Array.isArray(WRITE[role]) && WRITE[role].includes(col);
 
 const DEFAULT_ADMIN = { username: 'admin', password: process.env.HOSPITAL_ADMIN_PASSWORD || 'Zahraa@2027', name: 'مدير مستشفى الزهراء' };
 
@@ -56,7 +57,10 @@ function initHospital(app, io, db) {
   try { db.exec("ALTER TABLE h_users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"); } catch {}
   for (const col of ['specialty','whatsapp','call_phone'])
     try { db.exec(`ALTER TABLE h_users ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`); } catch {}
+  try { db.exec("ALTER TABLE h_users ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'"); } catch {}
   db.exec("CREATE TABLE IF NOT EXISTS h_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')");
+  db.exec(`CREATE TABLE IF NOT EXISTS h_announcements (id TEXT PRIMARY KEY, from_id TEXT NOT NULL,
+    from_name TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
   db.exec(`CREATE TABLE IF NOT EXISTS h_messages (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_type TEXT NOT NULL DEFAULT '',
     file_size INTEGER NOT NULL DEFAULT 0, file_data TEXT NOT NULL DEFAULT '',
@@ -64,12 +68,16 @@ function initHospital(app, io, db) {
   const q = {
     userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
-    allUsers: db.prepare('SELECT id, username, name, role, active, avatar, specialty, whatsapp, call_phone, created_at FROM h_users ORDER BY created_at'),
+    allUsers: db.prepare('SELECT id, username, name, role, active, status, avatar, specialty, whatsapp, call_phone, created_at FROM h_users ORDER BY created_at'),
     setAvatar: db.prepare('UPDATE h_users SET avatar=? WHERE id=?'),
     setProfile: db.prepare('UPDATE h_users SET name=?, specialty=?, whatsapp=?, call_phone=? WHERE id=?'),
     getSetting: db.prepare('SELECT value FROM h_settings WHERE key=?'),
     setSetting: db.prepare('INSERT INTO h_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
-    insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, created_at) VALUES (?,?,?,?,?,?,1,?,?)'),
+    insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'),
+    pendingCount: db.prepare("SELECT COUNT(*) AS n FROM h_users WHERE status='pending'"),
+    adminIds: db.prepare("SELECT id FROM h_users WHERE role='admin' AND active=1 AND status='approved'"),
+    setStatus: db.prepare('UPDATE h_users SET status=?, active=?, role=?, must_change=? WHERE id=?'),
+    reapply: db.prepare("UPDATE h_users SET name=?, role=?, salt=?, hash=?, active=0, must_change=0, status='pending', created_at=? WHERE id=?"),
     updateUser: db.prepare('UPDATE h_users SET name=?, role=?, active=? WHERE id=?'),
     setPassword: db.prepare('UPDATE h_users SET salt=?, hash=?, must_change=0 WHERE id=?'),
     deleteUser: db.prepare('DELETE FROM h_users WHERE id=?'),
@@ -90,17 +98,19 @@ function initHospital(app, io, db) {
     thread: db.prepare(`SELECT * FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at LIMIT 300`),
     markRead: db.prepare('UPDATE h_messages SET read_at=? WHERE to_id=? AND from_id=? AND read_at IS NULL'),
     unread: db.prepare('SELECT from_id, COUNT(*) AS n FROM h_messages WHERE to_id=? AND read_at IS NULL GROUP BY from_id'),
-    messageUsers: db.prepare('SELECT id, username, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 ORDER BY name'),
+    insertAnnouncement: db.prepare('INSERT INTO h_announcements (id, from_id, from_name, title, body, created_at) VALUES (?,?,?,?,?,?)'),
+    recentAnnouncements: db.prepare('SELECT * FROM h_announcements ORDER BY created_at DESC LIMIT 50'),
+    messageUsers: db.prepare("SELECT id, username, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
   };
 
   if (q.countUsers.get().n === 0) {
     const { salt, hash } = hashPassword(DEFAULT_ADMIN.password);
-    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.username, DEFAULT_ADMIN.name, 'admin', salt, hash, 1, new Date().toISOString());
+    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.username, DEFAULT_ADMIN.name, 'admin', salt, hash, 1, 1, 'approved', new Date().toISOString());
     console.log('🏥 مستشفى الزهراء: أُنشئ حساب الأدمن الأول (admin) — غيّر كلمة المرور بعد أول دخول.');
   }
   seedIfEmpty(db, q);
 
-  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
+  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, status: u.status || 'approved', mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
   const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? user.username : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
@@ -108,7 +118,7 @@ function initHospital(app, io, db) {
     const s = q.session.get(token);
     if (!s) return null;
     const u = q.userById.get(s.user_id);
-    return u && u.active ? u : null;
+    return u && u.active && (u.status || 'approved') === 'approved' ? u : null;
   }
   function state() {
     const out = {};
@@ -124,7 +134,7 @@ function initHospital(app, io, db) {
 
   function applyOp(user, op) {
     user = q.userById.get(user.id); /* إعادة تحقق: المعطَّل أو المنزَّل دوره لا يكتب عبر سوكت قديم */
-    if (!user || !user.active) return { ok: false, error: 'الحساب معطَّل — سجّل الدخول من جديد' };
+    if (!user || !user.active || (user.status || 'approved') !== 'approved') return { ok: false, error: 'الحساب معطَّل أو بانتظار الموافقة — سجّل الدخول من جديد' };
     if (user.must_change) return { ok: false, error: 'غيّر كلمة المرور الأولى أولًا' };
     if (!op || typeof op.opId !== 'string' || !op.opId) return { ok: false, error: 'عملية غير صالحة' };
     if (q.seenOp.get(op.opId)) return { ok: true, duplicate: true };
@@ -204,22 +214,54 @@ function initHospital(app, io, db) {
     broadcast('h:branding', { avatar: branding().avatar, sounds: out, by: req.hUser.name });
     res.json({ ok: true, sounds: out });
   });
+  /* إنشاء حساب ذاتي: يبقى معلّقًا حتى يوافق الأدمن ويحدد الدور — لا دخول قبل الموافقة */
+  app.post(base + '/register', (req, res) => {
+    const { username, name, password, role } = req.body || {};
+    const prof = profileOf(req.body || {});
+    const un = String(username || '').trim().toLowerCase();
+    if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
+    if (!prof.name) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
+    if (!password || String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
+    const reqRole = validRole(role) && role !== 'admin' ? role : 'reception';
+    if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
+    const existing = q.userByName.get(un);
+    if (existing && existing.status !== 'rejected')
+      return res.status(409).json({ ok: false, error: existing.status === 'pending' ? 'طلبك مسجل من قبل وبانتظار موافقة الأدمن' : 'اسم المستخدم موجود من قبل' });
+    if (q.pendingCount.get().n >= 200) return res.status(429).json({ ok: false, error: 'طلبات الانضمام المعلّقة كثيرة — راجع الأدمن' });
+    const { salt, hash } = hashPassword(password);
+    let id;
+    if (existing) { id = existing.id; q.reapply.run(prof.name, reqRole, salt, hash, new Date().toISOString(), id); }
+    else { id = crypto.randomUUID(); q.insertUser.run(id, un, prof.name, reqRole, salt, hash, 0, 0, 'pending', new Date().toISOString()); }
+    q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
+    const user = pub(q.userById.get(id));
+    audit(user, 'users.register', `${un} (${ROLES[reqRole]})`);
+    const payload = { user, pendingCount: q.pendingCount.get().n };
+    for (const a of q.adminIds.all()) broadcastTo(a.id, 'h:registration', payload);
+    res.json({ ok: true, pending: true, message: 'تم إرسال طلبك — حسابك بانتظار موافقة الأدمن، وستدخل بعد الموافقة بنفس اسم المستخدم وكلمة المرور' });
+  });
   app.post(base + '/login', (req, res) => {
     const { username, password } = req.body || {};
     const u = typeof username === 'string' ? q.userByName.get(username.trim().toLowerCase()) : null;
-    if (!u || !u.active || !verifyPassword(password || '', u.salt, u.hash))
+    if (!u || !verifyPassword(password || '', u.salt, u.hash))
       return res.status(401).json({ ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
+    if ((u.status || 'approved') === 'pending')
+      return res.status(403).json({ ok: false, pending: true, error: 'حسابك بانتظار موافقة الأدمن — لا دخول قبل الموافقة' });
+    if ((u.status || 'approved') === 'rejected')
+      return res.status(403).json({ ok: false, rejected: true, error: 'طلب انضمامك رفضه الأدمن — راجعه أو أنشئ حسابًا من جديد' });
+    if (!u.active)
+      return res.status(403).json({ ok: false, error: 'حسابك معطَّل — راجع الأدمن' });
     const token = crypto.randomBytes(32).toString('hex');
     q.insertSession.run(token, u.id, new Date().toISOString());
     audit(u, 'login', '');
-    res.json({ ok: true, token, user: pub(u), roles: ROLES, write: WRITE[u.role] || [] });
+    res.json({ ok: true, token, user: pub(u), roles: ROLES, write: WRITE[u.role] || [], pendingCount: u.role === 'admin' ? q.pendingCount.get().n : 0 });
   });
   app.post(base + '/logout', needAuth, (req, res) => {
     q.deleteSession.run((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     res.json({ ok: true });
   });
   app.get(base + '/me', needAuth, (req, res) =>
-    res.json({ ok: true, user: pub(req.hUser), roles: ROLES, write: WRITE[req.hUser.role] || [] }));
+    res.json({ ok: true, user: pub(req.hUser), roles: ROLES, write: WRITE[req.hUser.role] || [],
+      pendingCount: req.hUser.role === 'admin' ? q.pendingCount.get().n : 0 }));
   app.put(base + '/me/profile', needAuth, (req, res) => {
     const p = profileOf(req.body || {}, req.hUser);
     if (!p.name) return res.status(400).json({ ok: false, error: 'الاسم مطلوب' });
@@ -232,7 +274,7 @@ function initHospital(app, io, db) {
     const user = pub(q.userById.get(req.hUser.id));
     audit(req.hUser, 'profile.update', user.username);
     broadcast('h:profile', { userId: user.id, ...user });
-    broadcast('h:users', { by: user.name });
+    broadcast('h:users', { by: user.name, pendingCount: q.pendingCount.get().n });
     res.json({ ok: true, user });
   });
   app.get(base + '/state', needAuth, (req, res) => res.json({ ok: true, state: state() }));
@@ -244,25 +286,25 @@ function initHospital(app, io, db) {
 
   /* إدارة المستخدمين — الأدمن فقط */
   app.get(base + '/users', needAuth, needAdmin, (req, res) =>
-    res.json({ ok: true, users: q.allUsers.all().map(pub), roles: ROLES }));
+    res.json({ ok: true, users: q.allUsers.all().map(pub), roles: ROLES, pendingCount: q.pendingCount.get().n }));
   app.post(base + '/users', needAuth, needAdmin, (req, res) => {
     const { username, name, role, password, avatar } = req.body || {};
     const prof = profileOf(req.body || {});
     const un = String(username || '').trim().toLowerCase();
     if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
     if (!name || !String(name).trim()) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
-    if (!ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
+    if (!validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (!password || String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
     if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
-    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, new Date().toISOString());
+    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, 1, 'approved', new Date().toISOString());
     if (avatar) q.setAvatar.run(avatar, id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
-    broadcast('h:users', { by: req.hUser.name });
+    broadcast('h:users', { by: req.hUser.name, pendingCount: q.pendingCount.get().n });
     broadcast('h:profile', { userId: id, ...pub(q.userById.get(id)) });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
   });
@@ -271,9 +313,11 @@ function initHospital(app, io, db) {
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
     const { name, role, active, password, avatar } = req.body || {};
     const prof = profileOf(req.body || {}, u);
-    if (role && !ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
+    if (role && !validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (u.id === req.hUser.id && (active === false || (role && role !== 'admin')))
       return res.status(400).json({ ok: false, error: 'لا تستطيع تعطيل حسابك أو إنزال صلاحيتك' });
+    if (active === true && (u.status || 'approved') !== 'approved')
+      return res.status(400).json({ ok: false, error: 'هذا طلب انضمام — وافق عليه من قسم طلبات الانضمام أولًا' });
     if (password && String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
     if (!prof.name) return res.status(400).json({ ok: false, error: 'الاسم مطلوب' });
@@ -290,9 +334,33 @@ function initHospital(app, io, db) {
     if (avatar !== undefined) q.setAvatar.run(avatar, u.id);
     q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, u.id);
     audit(req.hUser, 'users.update', u.username);
-    broadcast('h:users', { by: req.hUser.name });
+    broadcast('h:users', { by: req.hUser.name, pendingCount: q.pendingCount.get().n });
     broadcast('h:profile', { userId: u.id, ...pub(q.userById.get(u.id)) });
     res.json({ ok: true, user: pub(q.userById.get(u.id)) });
+  });
+  /* موافقة/رفض طلبات الانضمام — الأدمن يحدد الدور والصلاحيات عند الموافقة */
+  app.post(base + '/users/:id/approve', needAuth, needAdmin, (req, res) => {
+    const u = q.userById.get(req.params.id);
+    if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+    if ((u.status || 'approved') !== 'pending') return res.status(400).json({ ok: false, error: 'هذا الحساب ليس طلب انضمام معلّقًا' });
+    const role = (req.body || {}).role || (validRole(u.role) && u.role !== 'admin' ? u.role : 'reception');
+    if (!validRole(role)) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
+    q.setStatus.run('approved', 1, role, 0, u.id);
+    audit(req.hUser, 'users.approve', `${u.username} (${ROLES[role]})`);
+    const user = pub(q.userById.get(u.id));
+    broadcast('h:users', { by: req.hUser.name, pendingCount: q.pendingCount.get().n });
+    broadcast('h:profile', { userId: u.id, ...user });
+    res.json({ ok: true, user, pendingCount: q.pendingCount.get().n });
+  });
+  app.post(base + '/users/:id/reject', needAuth, needAdmin, (req, res) => {
+    const u = q.userById.get(req.params.id);
+    if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
+    if ((u.status || 'approved') !== 'pending') return res.status(400).json({ ok: false, error: 'هذا الحساب ليس طلب انضمام معلّقًا' });
+    q.setStatus.run('rejected', 0, u.role, 0, u.id);
+    q.deleteUserSessions.run(u.id); kickUser(u.id);
+    audit(req.hUser, 'users.reject', u.username);
+    broadcast('h:users', { by: req.hUser.name, pendingCount: q.pendingCount.get().n });
+    res.json({ ok: true, pendingCount: q.pendingCount.get().n });
   });
   app.delete(base + '/users/:id', needAuth, needAdmin, (req, res) => {
     const u = q.userById.get(req.params.id);
@@ -302,7 +370,7 @@ function initHospital(app, io, db) {
     kickUser(u.id);
     q.deleteUser.run(u.id);
     audit(req.hUser, 'users.delete', u.username);
-    broadcast('h:users', { by: req.hUser.name });
+    broadcast('h:users', { by: req.hUser.name, pendingCount: q.pendingCount.get().n });
     res.json({ ok: true });
   });
 
@@ -330,7 +398,7 @@ function initHospital(app, io, db) {
   app.post(base + '/messages', needAuth, (req, res) => {
     const { toId, body, file } = req.body || {};
     const to = typeof toId === 'string' ? q.userById.get(toId) : null;
-    if (!to || !to.active) return res.status(404).json({ ok: false, error: 'المستلم غير موجود أو معطَّل' });
+    if (!to || !to.active || (to.status || 'approved') !== 'approved') return res.status(404).json({ ok: false, error: 'المستلم غير موجود أو معطَّل' });
     if (to.id === req.hUser.id) return res.status(400).json({ ok: false, error: 'لا تستطيع مراسلة نفسك' });
     const text = String(body || '').slice(0, 4000);
     let fileName = '', fileType = '', fileSize = 0, fileData = '';
@@ -354,6 +422,23 @@ function initHospital(app, io, db) {
     broadcastTo(to.id, 'h:message', payload);
     broadcastTo(req.hUser.id, 'h:message', payload);
     res.json({ ok: true, message: payload });
+  });
+
+  /* إشعارات/رسائل عامة من الأدمن لكل مستخدم: تصل فورًا مع صوت وتُحفظ في السجل */
+  const pubAnnouncement = a => ({ id: a.id, fromId: a.from_id, fromName: a.from_name,
+    title: a.title, body: a.body, createdAt: a.created_at });
+  app.get(base + '/announcements', needAuth, (req, res) =>
+    res.json({ ok: true, announcements: q.recentAnnouncements.all().map(pubAnnouncement) }));
+  app.post(base + '/announce', needAuth, needAdmin, (req, res) => {
+    const title = String((req.body || {}).title || '').trim().slice(0, 160);
+    const body = String((req.body || {}).body || '').trim().slice(0, 4000);
+    if (!title) return res.status(400).json({ ok: false, error: 'عنوان الإشعار مطلوب' });
+    const a = { id: crypto.randomUUID(), from_id: req.hUser.id, from_name: req.hUser.name,
+      title, body, created_at: new Date().toISOString() };
+    q.insertAnnouncement.run(a.id, a.from_id, a.from_name, a.title, a.body, a.created_at);
+    audit(req.hUser, 'announce', title);
+    broadcast('h:announcement', pubAnnouncement(a)); /* كل المتصلين المعتمدين فورًا */
+    res.json({ ok: true, announcement: pubAnnouncement(a) });
   });
 
   app.post(base + '/change-password', needAuth, (req, res) => {
