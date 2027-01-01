@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="zahraa-build" content="2027-01-01-english-digits">
+<meta name="zahraa-build" content="2027-01-01-horizontal-messages-call-permission">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مستشفى الزهراء — نظام إدارة المستشفى</title>
 <meta name="description" content="مستشفى الزهراء: نظام إدارة مستشفى متكامل — مرضى، مواعيد، عيادات، صيدلية، مختبر، أشعة، فوترة وتنويم، يعمل محليًا دون إنترنت مع مزامنة لحظية.">
@@ -703,6 +703,45 @@ html[dir="ltr"] .chat-back .ic{transform:scaleX(-1)}
 .qty-stepper button{flex:none}
 select.field{text-overflow:ellipsis}
 @media(max-width:880px){.chat-head .contact-btns{display:none!important}.chat-head b{font-size:18px}}
+
+/* ===== إصلاح 2027-01-01: حروف الرسائل أفقية طبيعية في الهاتف + إذن مكالمة واضح =====
+   السبب: .thread كانت grid بلا أعمدة محددة ومع overflow-wrap:anywhere انهار عرض
+   الفقاعة على بعض هواتف أندرويد فظهرت الحروف عمودية حرفًا تحت حرف.
+   الحل: عمود مرن بعرض كامل، فقاعة بعرض محتواها حتى 88%، وكسر كلمات طبيعي. */
+.msg-grid,.msg-chat,.msg-list{width:100%;max-width:100%;min-width:0}
+.thread{display:flex!important;flex-direction:column;align-items:stretch;width:100%;max-width:100%;min-width:0;overflow-x:hidden}
+.bubble{writing-mode:horizontal-tb!important;text-orientation:mixed!important;width:fit-content;max-width:min(88%,560px);min-width:min(120px,72%);
+ white-space:pre-wrap;word-break:normal!important;overflow-wrap:break-word!important;line-height:1.8;text-align:start}
+.bubble.mine{align-self:flex-end;justify-self:auto}
+.bubble.theirs{align-self:flex-start;justify-self:auto}
+.day-sep{align-self:center}
+.bubble .voice,.bubble .file-card{max-width:100%}
+.composer textarea{writing-mode:horizontal-tb;min-width:0}
+@media(max-width:880px){
+ .msg-grid{grid-template-columns:minmax(0,1fr)!important}
+ .msg-chat{padding:12px!important}
+ .thread{padding:14px 10px!important}
+ .bubble{max-width:90%;font-size:15.5px}
+}
+/* شاشة إذن الميكروفون قبل المكالمة */
+.mic-sheet{position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:18px;background:rgba(6,26,51,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.mic-card{width:min(440px,100%);background:linear-gradient(165deg,#ffffff,rgba(219,234,254,.92));border:1px solid #fff;border-radius:28px;padding:26px 22px;text-align:center;box-shadow:0 30px 80px rgba(6,26,51,.45);animation:riseIn .35s ease both}
+.mic-ic{width:86px;height:86px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#1d6fe0,#0b3d91);box-shadow:0 18px 40px rgba(11,61,145,.4)}
+.mic-ic .ic{width:42px;height:42px}
+.mic-card h3{margin:0 0 8px;font-size:23px;color:#082a66}
+.mic-card p{margin:0;color:#274b73;font-weight:800;line-height:1.9;font-size:15.5px}
+.mic-steps{text-align:start;margin:14px 0 4px;padding:0;list-style:none;display:grid;gap:9px;color:#082a66;font-weight:850;line-height:1.75}
+.mic-steps li{display:flex;gap:10px;align-items:flex-start}
+.mic-steps b{flex:none;width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:#0b3d91;color:#fff;font-size:14px}
+.mic-actions{display:grid;gap:10px;margin-top:18px}
+.mic-enable{min-height:58px;border-radius:17px!important;font-size:17px!important;background:linear-gradient(145deg,#1256c4,#0b3d91)!important;color:#fff!important;border:2px solid #fff;box-shadow:0 14px 32px rgba(11,61,145,.35)}
+.mic-cancel{min-height:52px;border-radius:17px!important;font-size:16px!important}
+.mic-warn{background:#fff;border:2px solid #0b3d91;border-radius:16px;padding:12px 14px;margin-top:14px;color:#082a66;font-weight:850;line-height:1.85;text-align:start}
+
+.composer{align-items:center!important}
+.composer .attach-btn,.composer .mic-btn{width:54px!important;height:54px!important;min-height:54px!important;flex:none!important}
+.composer .send-btn{height:54px!important;min-height:54px!important;flex:none!important}
+.composer textarea{flex:1 1 auto!important;min-width:0!important}
 </style>
 </head>
 <body>
@@ -1245,15 +1284,61 @@ function endCallUI(reason,notify=true){
   if(_call.audio){_call.audio.pause();_call.audio.srcObject=null;}}
  _call=null;hideCallUI();
  if(reason&&reason!=='ended')toast(reason);}
-async function callMedia(){
- if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof RTCPeerConnection==='undefined')
-  throw new Error(L('المتصفح منع الميكروفون/المكالمة هنا: المكالمة تحتاج رابطًا آمنًا (localhost على الهاتف الرئيسي أو HTTPS)، لأن المتصفحات تمنع الميكروفون على روابط الشبكة العادية.','The browser blocked the microphone/call here: calls need a secure address (localhost on the main phone or HTTPS), because browsers block microphones on plain network links.'));
- return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});}
+/* إذن الميكروفون بوضوح قبل المكالمة: شاشة شرح، والضغط على زر التفعيل نفسه
+   هو الذي يطلب الإذن من المتصفح حتى لا يُحظر الطلب، مع إرشاد عند الرفض. */
+async function micPermissionState(){
+ try{if(navigator.permissions&&navigator.permissions.query){
+  const r=await navigator.permissions.query({name:'microphone'});return r.state;}}catch(e){}
+ return 'unknown';}
+function micSheetHTML(state,peerName,purpose){
+ const secure=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&typeof RTCPeerConnection!=='undefined';
+ let body='';
+ if(!secure){
+  const secureUrl='https://'+location.hostname+':'+(Number(location.port||3000)+1)+'/hospital.html';
+  body='<div class="mic-warn">'+L('المتصفح حاظر الميكروفون على رابط الشبكة العادي دا، عشان كدا الريكورد والمكالمة كانوا شغالين عند الأدمن بس على الهاتف الرئيسي. الحل بضغطة واحدة: افتح الرابط الآمن تحت، ولو ظهر تحذير شهادة محلية اضغط «متقدم» ثم «متابعة»، وسجّل دخولك — بعدها الميكروفون بيشتغل ليك زي الأدمن تمامًا.','The browser blocks the microphone on this plain network link, which is why recording and calls worked only for the admin on the main phone. One-tap fix: open the secure link below, and if a local certificate warning appears tap Advanced then Proceed, then sign in — the microphone will then work for you exactly like the admin.')+'</div>'
+   +'<div class="mic-actions"><a class="btn mic-enable" style="display:grid;place-items:center;text-decoration:none" href="'+esc(secureUrl)+'">'+icon('mic')+' '+L('افتح الرابط الآمن وفعّل الميكروفون','Open the secure link and enable the microphone')+'</a></div>';
+ }else if(state==='denied'){
+  body='<div class="mic-warn">'+L('إذن الميكروفون محظور لهذا الموقع في متصفحك. فعّله كدا: اضغط أيقونة القفل أو الإعدادات جنب رابط الموقع أعلى المتصفح، ثم «الأذونات» أو «إعدادات الموقع»، ثم الميكروفون واختر «السماح»، وبعدها ارجع واضغط زر التفعيل تحت.','Microphone permission is blocked for this site in your browser. Enable it: tap the lock/settings icon next to the address, then Permissions or Site settings, then Microphone and choose Allow, then come back and tap Enable below.')+'</div>';
+ }else{
+  body='<ol class="mic-steps">'
+   +'<li><b>1</b><span>'+L('اضغط زر «تفعيل الميكروفون والمكالمة» تحت.','Tap the Enable microphone and call button below.')+'</span></li>'
+   +'<li><b>2</b><span>'+L('المتصفح حيظهر ليك طلب إذن الميكروفون — اختر «السماح» أو Allow.','Your browser will show a microphone permission prompt — choose Allow.')+'</span></li>'
+   +'<li><b>3</b><span>'+L('المكالمة بتبدأ طوالي عبر الواي فاي، بدون شريحة وبدون إنترنت.','The call then starts over Wi-Fi, with no SIM and no internet.')+'</span></li></ol>';
+ }
+ return '<div class="mic-card"><div class="mic-ic">'+icon('mic')+'</div>'
+  +'<h3>'+L('تفعيل إذن الميكروفون','Enable microphone permission')+'</h3>'
+  +'<p>'+esc(purpose||(peerName?L('مكالمة صوتية مع ','Voice call with ')+peerName:L('مكالمة صوتية عبر الواي فاي','Voice call over Wi-Fi')))+'</p>'
+  +body
+  +'<div class="mic-actions">'
+  +(secure?'<button type="button" class="btn mic-enable" id="micEnableBtn">'+icon('mic')+' '+L('تفعيل الميكروفون والمكالمة','Enable microphone and call')+'</button>':'')
+  +'<button type="button" class="btn btn-light mic-cancel" id="micCancelBtn">'+L('إلغاء','Cancel')+'</button>'
+  +'</div></div>';}
+async function callMedia(peerName,purpose){
+ const state=await micPermissionState();
+ const secure=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&typeof RTCPeerConnection!=='undefined';
+ if(secure&&state==='granted')
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+ return new Promise((resolve,reject)=>{
+  const old=document.querySelector('#micSheet');if(old)old.remove();
+  const sheet=document.createElement('div');sheet.id='micSheet';sheet.className='mic-sheet';
+  sheet.innerHTML=micSheetHTML(state,peerName,purpose);document.body.appendChild(sheet);
+  const close=()=>sheet.remove();
+  sheet.querySelector('#micCancelBtn').onclick=()=>{close();reject(new Error(L('أُلغيت المكالمة — لم يُفعَّل إذن الميكروفون','Call cancelled — microphone permission was not enabled')));};
+  const btn=sheet.querySelector('#micEnableBtn');
+  if(btn)btn.onclick=async()=>{ /* الطلب من ضغطة المستخدم مباشرة حتى لا يحظره المتصفح */
+   btn.disabled=true;btn.textContent=L('جاري طلب إذن الميكروفون… اختر «السماح»','Requesting microphone permission… choose Allow');
+   try{const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    close();resolve(stream);}
+   catch(e){sheet.innerHTML=micSheetHTML('denied',peerName,purpose);
+    sheet.querySelector('#micCancelBtn').onclick=()=>{close();reject(new Error(L('إذن الميكروفون محظور — فعّله من إعدادات الموقع في المتصفح ثم حاول تاني','Microphone permission is blocked — enable it in the browser site settings, then try again')));};
+    const b2=sheet.querySelector('#micEnableBtn');
+    if(b2)b2.onclick=()=>{close();callMedia(peerName,purpose).then(resolve,reject);};}};});}
 function newPeer(peerId,stream){
  const pc=new RTCPeerConnection({iceServers:[]}); /* دون خوادم خارجية: اتصال مباشر داخل الشبكة المحلية */
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>{if(e.candidate&&socket)socket.emit('h:call-ice',{to:peerId,candidate:e.candidate.toJSON()});};
- pc.ontrack=e=>{if(_call){_call.audio=_call.audio||new Audio();_call.audio.srcObject=e.streams[0];_call.audio.play().catch(()=>{});}};
+ pc.ontrack=e=>{if(_call){_call.audio=_call.audio||new Audio();_call.audio.srcObject=e.streams[0];_call.audio.play().catch(()=>{});callConnected();}};
+ pc.oniceconnectionstatechange=()=>{if(_call&&_call.pc===pc&&['connected','completed'].includes(pc.iceConnectionState))callConnected();};
  pc.onconnectionstatechange=()=>{if(!_call||_call.pc!==pc)return;
   if(pc.connectionState==='connected')callConnected();
   if(['failed','disconnected','closed'].includes(pc.connectionState)&&_call.connected)
@@ -1274,7 +1359,7 @@ window.toggleMute=function(){if(!_call||!_call.stream)return;
 window.startCall=async function(peerId,name){
  if(localMode||!socket){toast(''+L('المكالمة تحتاج السيرفر المحلي: افتح النظام من رابط السيرفر على الشبكة، لا الوضع المحلي.','Calls need the local server: open the system from the server link on the network, not local mode.'),true);return;}
  if(_call){toast(''+L('في مكالمة جارية أصلًا','A call is already in progress'),true);return;}
- let stream;try{stream=await callMedia();}
+ let stream;try{stream=await callMedia(name);}
  catch(e){toast(''+e.message,true);return;}
  const other=(window._chatUsers||[]).find(u=>u.id===peerId);
  _call={peerId,name,stream,connected:false,ring:setInterval(()=>chime('message'),2600)};
@@ -1290,7 +1375,7 @@ window.startCall=async function(peerId,name){
 };
 window.acceptCall=async function(){
  if(!_call||!_call.incomingOffer)return;
- let stream;try{stream=await callMedia();}
+ let stream;try{stream=await callMedia(_call.name);}
  catch(e){endCallUI(''+e.message);return;}
  _call.stream=stream;clearInterval(_call.ring);
  showCallUI(_call.name,_call.avatar,L('جاري وصل المكالمة…','Connecting the call…'),callActionsHTML(false));
@@ -1807,7 +1892,7 @@ async function renderDevices(){
  window._devicesBusy=false;
  if(page!=='devices')return;
  const originOk=!localMode&&!/^(localhost|127\.)/.test(location.hostname);
- const base=info&&info.recommendedUrl?info.recommendedUrl:(originOk?location.origin:'');
+ const base=info&&info.recommendedSecureUrl?info.recommendedSecureUrl:(info&&info.recommendedUrl?info.recommendedUrl:(originOk?location.origin:''));
  const joinUrl=base?base.replace(/\/$/,'')+'/hospital.html':'';
  const qr=joinUrl?qrSVG(joinUrl):'';
  const addrs=(info&&info.addresses)||[];
@@ -1832,6 +1917,7 @@ async function renderDevices(){
      <li>${L('شغّل نقطة الاتصال في الهاتف الرئيسي وخلي السيرفر شغالًا في Termux.','Turn on the hotspot on the main phone and keep the server running in Termux.')}</li>
      <li>${L('وصّل الهاتف التاني بنقطة الاتصال دي بالواي فاي.','Connect the other phone to this hotspot over Wi-Fi.')}</li>
      <li>${L('امسح QR بالكاميرا العادية، أو الصق رابط الانضمام المنسوخ في المتصفح.','Scan the QR with the normal camera, or paste the copied join link in the browser.')}</li>
+     <li>${L('لو ظهر تحذير شهادة محلية اضغط «متقدم» ثم «متابعة» مرة واحدة — الرابط الآمن دا هو البخلي الريكورد والمكالمات تشتغل لكل المستخدمين، ما الأدمن بس.','If a local certificate warning appears, tap Advanced then Proceed once — this secure link is what makes voice recording and calls work for every user, not only the admin.')}</li>
      <li>${L('سجّل الدخول بحسابك، ولازم الشريط الأخضر «متصل بالسيرفر» يظهر — بعدها المزامنة لحظية دون إنترنت.','Sign in, and the green “connected” bar must appear — then sync is instant without internet.')}</li>
     </ol></div>
    ${addrs.length?`<div class="panel"><h3>${L('عناوين الشبكة المتاحة','Available network addresses')}</h3>
@@ -2304,10 +2390,10 @@ async function renderMessages(keepThread){
   const stopTracks=()=>{if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;};
   const fmt=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
   micBtn.onclick=async()=>{
-   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
-    toast(''+L('المتصفح منع الميكروفون هنا: التسجيل يحتاج رابطًا آمنًا (localhost على الهاتف الرئيسي أو HTTPS). تقدر ترفق ملف صوت من زر الإرفاق.','The browser blocked the microphone here: recording needs a secure address (localhost on the main phone or HTTPS). You can attach an audio file instead.'),true);return;}
-   try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
-   catch(e){toast(''+L('ما قدرنا نفتح الميكروفون: اسمح للمتصفح باستخدامه ثم حاول تاني.','Could not open the microphone: allow the browser to use it, then try again.'),true);return;}
+   if(typeof MediaRecorder==='undefined'&&window.isSecureContext){
+    toast(''+L('متصفحك ما بدعم التسجيل الصوتي — تقدر ترفق ملف صوت من زر الإرفاق.','Your browser does not support voice recording — attach an audio file instead.'),true);return;}
+   try{stream=await callMedia('',L('تسجيل ريكورد صوتي وإرساله في المحادثة','Record a voice note and send it in the chat'));}
+   catch(e){toast(''+e.message,true);return;}
    const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].find(x=>{try{return MediaRecorder.isTypeSupported(x);}catch(e){return false;}})||'';
    chunks=[];cancelled=false;
    rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);

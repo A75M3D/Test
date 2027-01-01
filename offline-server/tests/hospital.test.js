@@ -573,6 +573,15 @@ async function main() {
   assert(!page.includes('🙈') && !page.includes('👁'), 'أيقونة القرد/العين الإيموجي ما زالت في الواجهة');
   assert(page.includes('eyeSVG') && page.includes('<line x1="4" y1="4" x2="20" y2="20"/>'),
     'أيقونة العين والخط الرسمية غير موجودة');
+  // رسائل الهاتف أفقية: لا انهيار عرض فقاعة ولا حروف عمودية، وإذن مكالمة واضح
+  assert(page.includes('.thread{display:flex!important;flex-direction:column') &&
+    page.includes('writing-mode:horizontal-tb!important') &&
+    page.includes('word-break:normal!important;overflow-wrap:break-word!important'),
+    'إصلاح حروف الرسائل العمودية في الهاتف غير موجود');
+  assert(page.includes('micEnableBtn') && page.includes('تفعيل الميكروفون والمكالمة') &&
+    page.includes("navigator.permissions.query({name:'microphone'})"),
+    'شاشة إذن الميكروفون الواضحة قبل المكالمة غير موجودة');
+  console.log('✅ رسائل الهاتف أفقية وإذن ميكروفون المكالمة واضح قبل الاتصال');
   console.log('✅ قائمة الأطباء: المسجل يظهر تلقائيًا، المعلّق لا، الدور/الحذف ينعكسان، أيقونة عين وخط رسمية');
 
   sAdmin.disconnect();

@@ -5,10 +5,12 @@ const path = require('path');
 const os = require('os');
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const { Server } = require('socket.io');
 const { DatabaseSync } = require('node:sqlite'); // SQLite مدمجة في Node 24 — دون بناء أصلي ودون Python
 
 const PORT = Number(process.env.PORT || 3000);
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || (PORT + 1)); /* رابط آمن للميكروفون: ريكورد ومكالمات لكل المستخدمين */
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'city-mall.db');
 
 const db = new DatabaseSync(DB_PATH);
@@ -185,6 +187,16 @@ const lanOrigin = (origin, cb) => {
   } catch { return cb(null, false); }
 };
 const io = new Server(server, { cors: { origin: lanOrigin }, maxHttpBufferSize: 32 * 1024 * 1024 });
+/* سيرفر HTTPS محلي بشهادة موقعة ذاتيًا على نفس التطبيق والمزامنة:
+   بدونه يمنع المتصفح الميكروفون على هواتف الشبكة (الريكورد والمكالمة
+   تشتغل عند الأدمن على localhost فقط). المستخدم يقبل تحذير الشهادة
+   المحلية مرة واحدة (متقدم ← متابعة) فيعمل الميكروفون لكل مستخدم. */
+let secureServer = null;
+try {
+  const { loadOrCreateCert } = require('./https-cert.js');
+  secureServer = https.createServer(loadOrCreateCert(DB_PATH), app);
+  io.attach(secureServer);
+} catch (e) { console.log('تعذّر تشغيل HTTPS المحلي:', e.message); }
 
 /* مستشفى الزهراء على نفس السيرفر والقاعدة: /hospital.html + /api/hospital */
 const { initHospital } = require('./hospital.js');
@@ -238,7 +250,7 @@ function lanAddresses() {
       const c = classifyInterface(name, i.address);
       out.push({ name, address: i.address, netmask: i.netmask, cidr: i.cidr || null,
                  kind: c.kind, label: c.label, score: c.score,
-                 url: `http://${i.address}:${PORT}` });
+                 url: `http://${i.address}:${PORT}`, secureUrl: `https://${i.address}:${HTTPS_PORT}` });
     }
   }
   return out.sort((a, b) => b.score - a.score);
@@ -247,9 +259,10 @@ function lanAddresses() {
 function serverInfo() {
   const addresses = lanAddresses();
   const recommended = addresses.find(a => ['hotspot', 'wifi', 'gateway', 'ethernet', 'usb'].includes(a.kind)) || null;
-  return { ok: true, app: 'city-mall-offline-server', version: 5, port: PORT,
+  return { ok: true, app: 'city-mall-offline-server', version: 6, port: PORT, httpsPort: HTTPS_PORT,
            listening: '0.0.0.0', addresses,
            recommendedUrl: recommended ? recommended.url : null,
+           recommendedSecureUrl: recommended ? recommended.secureUrl : null,
            hotspotFound: addresses.some(a => a.kind === 'hotspot') };
 }
 
@@ -257,11 +270,13 @@ function printAddresses() {
   const info = serverInfo();
   console.log(`على هذا الجهاز: http://localhost:${PORT}`);
   for (const a of info.addresses)
-    console.log(`[${a.name}] ${a.label}: ${a.url}`);
+    console.log(`[${a.name}] ${a.label}: ${a.url}  |  آمن للميكروفون: ${a.secureUrl}/hospital.html`);
   if (!info.hotspotFound)
     console.log('⚠️ ما لقيت واجهة نقطة اتصال! شغّل نقطة الاتصال في هذا الهاتف أولًا، وحأطبع عنوانها هنا أول ما تظهر. عناوين بيانات الهاتف ما بتشتغل للهاتف التاني.');
-  else
+  else {
     console.log(`👉 الهاتف التاني يتصل بنقطة اتصال هذا الهاتف ويفتح: ${info.recommendedUrl}`);
+    console.log(`🎙️ للريكورد والمكالمات لكل المستخدمين افتحوا الرابط الآمن: ${info.recommendedSecureUrl}/hospital.html (اقبلوا تحذير الشهادة المحلية مرة واحدة: متقدم ← متابعة)`);
+  }
   return info;
 }
 
@@ -272,6 +287,8 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
+  if (secureServer) secureServer.listen(HTTPS_PORT, '0.0.0.0', () =>
+    console.log(`🔒 HTTPS المحلي شغال على المنفذ ${HTTPS_PORT} — الميكروفون (ريكورد ومكالمات) لكل المستخدمين بعد قبول تحذير الشهادة مرة واحدة`));
   server.listen(PORT, '0.0.0.0', () => {
     console.log('مول المدينة — السيرفر الأوفلاين شغال ✅ (يستمع على كل الواجهات 0.0.0.0)');
     let seen = new Set(printAddresses().addresses.map(a => a.name + '=' + a.address));
@@ -286,4 +303,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, server, io, applyOp, state, db, classifyInterface, lanAddresses, serverInfo, hospital };
+module.exports = { app, server, secureServer, io, applyOp, state, db, classifyInterface, lanAddresses, serverInfo, hospital };
