@@ -137,12 +137,14 @@ function hospitalAuthed(req) {
   if (!token) return false;
   try {
     const th = crypto.createHash('sha256').update(token).digest('hex');
-    const row = db.prepare(`SELECT u.active, u.status FROM h_sessions s JOIN h_users u ON u.id = s.user_id WHERE s.token = ?`).get(th);
-    return !!row && !!row.active && (row.status || 'approved') === 'approved';
+    const row = db.prepare(`SELECT u.active, u.status, u.must_change, s.created_at FROM h_sessions s JOIN h_users u ON u.id = s.user_id WHERE s.token = ?`).get(th);
+    return !!row && !!row.active && (row.status || 'approved') === 'approved' && /* must_change يفرضه needAuth داخل المستشفى */
+      Date.now() - Date.parse(row.created_at) <= 7 * 864e5;
   } catch { return false; }
 }
 app.use('/api/hospital', (req, res, next) => {
-  if (/^\/(login|register|branding)$/.test(req.path)) return next();
+  if (req.method === 'GET' && req.path === '/branding') return next();
+  if (/^\/(login|register|me|logout|change-password)$/.test(req.path)) return next(); /* needAuth داخل المستشفى يفرض must_change بدقة */
   if (!hospitalAuthed(req)) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
   next();
 });
@@ -151,9 +153,13 @@ app.use('/api/hospital', (req, res, next) => {
 app.use(['/api/hospital/login', '/api/hospital/register', '/api/hospital/change-password'], express.json({ limit: '64kb' }));
 app.use('/api/hospital/messages/upload/chunk', express.json({ limit: '1mb' }));
 app.use('/api/hospital/op', express.json({ limit: '1mb' }));
-app.use(express.json({ limit: Infinity }));
+app.use(['/api/hospital/branding', '/api/hospital/sounds', '/api/hospital/me/profile'], express.json({ limit: '3mb' }));
+app.use('/api/hospital/users', express.json({ limit: '3mb' }));
+app.use('/api/hospital/messages', express.json({ limit: '64mb' })); /* ملف مباشر صغير/متوسط؛ الكبير متقطع دون حد */
+app.use('/api/op', express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public'),{etag:false,lastModified:false}));
-app.get('/health', (req, res) => res.json({ ok: true, app: 'city-mall-offline-server', version: 5, products: q.countProducts.get().n }));
+app.get('/health', (req, res) => res.json({ ok: true }));
 app.get('/api/state', (req, res) => res.json(state()));
 app.get('/api/info', (req, res) => {
   if (!hospitalAuthed(req)) return res.status(401).json({ ok: false, error: 'سجّل الدخول أولًا' });
@@ -184,11 +190,11 @@ const hospital = initHospital(app, io, db);
 app.get('/hospital', (req, res) => res.redirect('/hospital.html'));
 
 io.on('connection', (socket) => { console.log('جهاز متصل:', socket.handshake.address);
-  socket.on('hello', (payload) => {
+  socket.on('hello', (payload) => { if (JSON.stringify(payload || {}).length > 2 * 1024 * 1024) return;
     if (importInitial(payload)) io.emit('state', state());
     else socket.emit('state', state());
   });
-  socket.on('op', (op, ack) => {
+  socket.on('op', (op, ack) => { if (JSON.stringify(op || {}).length > 1024 * 1024) { if (typeof ack === 'function') ack({ ok: false, error: 'عملية كبيرة جدًا' }); return; }
     const r = applyOp(op);
     if (typeof ack === 'function') ack(r);
     if (r.ok && !r.duplicate) io.emit('state', state());

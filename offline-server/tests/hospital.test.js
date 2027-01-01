@@ -341,6 +341,91 @@ async function main() {
   assert.strictEqual(r.body.ok, true, 'جلسة صاحب التغيير انقطعت بالخطأ');
   console.log('✅ اختبارات أمنية: حد محاولات، جلسات، ترويسات، CORS، ملف فارغ، تعطيل، فرض تغيير');
 
+
+  /* ===== 9.8: قراءة حسب الدور، حذف آمن، ترابط تشغيلي ===== */
+  const hop = async (token, collection, action, item, itemId) =>
+    call('/api/hospital/op', { method: 'POST', body: JSON.stringify({ opId: randomUUID(), collection, action, item, itemId }) }, token);
+  // محاسب: يرى الفواتير ولا يرى الزيارات/التشخيصات، وحقول المريض الحساسة محجوبة
+  const acc = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'rej1', password: 'rej99999' }) })).body;
+  assert(acc.token && acc.user.role === 'accountant');
+  assert(acc.read.includes('invoices') && !acc.read.includes('visits'), 'صلاحيات قراءة المحاسب خاطئة');
+  r = await call('/api/hospital/state', {}, acc.token);
+  assert.strictEqual(r.body.state.visits.length, 0, 'المحاسب قرأ الزيارات');
+  assert(r.body.state.patients.every(pt => !('allergies' in pt) && !('chronic' in pt)), 'حقول مريض حساسة مكشوفة للمحاسب');
+  r = await call('/api/hospital/state', {}, desk.token);
+  assert.strictEqual(r.body.state.invoices.length, 0, 'الاستقبال قرأ الفواتير');
+  // صرف الوصفة ينقص المخزون، للصيدلي فقط، والمنتهي لا يُصرف
+  r = await call('/api/hospital/users', { method: 'POST', body: JSON.stringify({ username: 'pharm1', name: 'صيدلي اختبار', role: 'pharmacist', password: 'pharm123' }) }, adminToken);
+  assert.strictEqual(r.body.ok, true);
+  const pharm = (await call('/api/hospital/login', { method: 'POST', body: JSON.stringify({ username: 'pharm1', password: 'pharm123' }) })).body;
+  await call('/api/hospital/change-password', { method: 'POST', body: JSON.stringify({ current: 'pharm123', next: 'pharm456' }) }, pharm.token);
+  let med = (await call('/api/hospital/state', {}, adminToken)).body.state.medicines.find(m => m.id === 'med-1');
+  const qtyBefore = Number(med.qty);
+  r = await hop(docA.token, 'prescriptions', 'upsert', { id: 'rx-2', patientName: 'مريض المزامنة', doctor: 'د', medicine: med.name, qty: 3, status: 'جديدة' });
+  assert.strictEqual(r.body.ok, true, 'إنشاء وصفة فشل: ' + JSON.stringify(r.body));
+  r = await hop(docA.token, 'prescriptions', 'upsert', { id: 'rx-2', patientName: 'مريض المزامنة', medicine: med.name, qty: 3, status: 'تم الصرف' });
+  assert.strictEqual(r.body.ok, false, 'الطبيب صرف الوصفة بنفسه');
+  r = await hop(pharm.token, 'prescriptions', 'upsert', { id: 'rx-2', status: 'تم الصرف', qty: 3 });
+  assert.strictEqual(r.body.ok, true, 'صرف الصيدلي فشل: ' + JSON.stringify(r.body));
+  med = (await call('/api/hospital/state', {}, adminToken)).body.state.medicines.find(m => m.id === 'med-1');
+  assert.strictEqual(Number(med.qty), qtyBefore - 3, 'المخزون لم ينقص عند الصرف');
+  r = await hop(pharm.token, 'prescriptions', 'upsert', { id: 'rx-2', status: 'ملغاة', qty: 3 });
+  assert.strictEqual(r.body.ok, true);
+  med = (await call('/api/hospital/state', {}, adminToken)).body.state.medicines.find(m => m.id === 'med-1');
+  assert.strictEqual(Number(med.qty), qtyBefore, 'المخزون لم يعد عند إلغاء الصرف');
+  // تنويم يشغل السرير، سرير مشغول يُرفض، خروج يحرّر
+  r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-1', patientName: 'منوم أ', bed: 'سرير 101-أ', status: 'منوم' });
+  assert.strictEqual(r.body.ok, true, 'تنويم فشل: ' + JSON.stringify(r.body));
+  let bed = (await call('/api/hospital/state', {}, adminToken)).body.state.beds.find(b => b.id === 'bed-1');
+  assert.strictEqual(bed.status, 'مشغول'); assert.strictEqual(bed.patientName, 'منوم أ');
+  r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-2', patientName: 'منوم ب', bed: 'سرير 101-أ', status: 'منوم' });
+  assert.strictEqual(r.body.ok, false, 'سرير مشغول قُبل لمريض ثانٍ');
+  r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-3', patientName: 'بلا سرير', status: 'منوم' });
+  assert.strictEqual(r.body.ok, false, 'تنويم بلا سرير قُبل');
+  r = await hop(desk.token, 'admissions', 'upsert', { id: 'adm-1', patientName: 'منوم أ', bed: 'سرير 101-أ', status: 'خرج' });
+  assert.strictEqual(r.body.ok, true);
+  bed = (await call('/api/hospital/state', {}, adminToken)).body.state.beds.find(b => b.id === 'bed-1');
+  assert.strictEqual(bed.status, 'شاغر', 'السرير لم يتحرر عند الخروج');
+  // دفع يحدّث الفاتورة، زائد يُرفض، ربط خاطئ يُرفض
+  r = await hop(acc.token, 'invoices', 'upsert', { id: 'inv-1', patientName: 'مريض المزامنة', service: 'كشف', amount: 1000, discount: 100, status: 'غير مدفوعة' });
+  assert.strictEqual(r.body.ok, true, 'فاتورة فشلت: ' + JSON.stringify(r.body));
+  r = await hop(acc.token, 'payments', 'upsert', { id: 'pay-x', patientName: 'س', invoiceId: 'nope', amount: 10 });
+  assert.strictEqual(r.body.ok, false, 'دفع مرتبط بفاتورة وهمية قُبل');
+  r = await hop(acc.token, 'payments', 'upsert', { id: 'pay-1', patientName: 'مريض المزامنة', invoiceId: 'inv-1', amount: 400, method: 'نقدًا' });
+  assert.strictEqual(r.body.ok, true, 'دفع فشل: ' + JSON.stringify(r.body));
+  let inv = (await call('/api/hospital/state', {}, adminToken)).body.state.invoices.find(i => i.id === 'inv-1');
+  assert.strictEqual(inv.status, 'مدفوعة جزئيًا'); assert.strictEqual(inv.paid, 400); assert.strictEqual(inv.remaining, 500);
+  r = await hop(acc.token, 'payments', 'upsert', { id: 'pay-2', patientName: 'مريض المزامنة', invoiceId: 'inv-1', amount: 600 });
+  assert.strictEqual(r.body.ok, false, 'دفع زائد قُبل');
+  r = await hop(acc.token, 'payments', 'upsert', { id: 'pay-2', patientName: 'مريض المزامنة', invoiceId: 'inv-1', amount: 500 });
+  assert.strictEqual(r.body.ok, true);
+  inv = (await call('/api/hospital/state', {}, adminToken)).body.state.invoices.find(i => i.id === 'inv-1');
+  assert.strictEqual(inv.status, 'مدفوعة'); assert.strictEqual(inv.remaining, 0);
+  // حذف: غير الأدمن ممنوع، الأدمن حذف ناعم واسترجاع، وحذف دفعة يعيد حساب الفاتورة
+  r = await hop(acc.token, 'payments', 'delete', undefined, 'pay-2');
+  assert.strictEqual(r.body.ok, false, 'غير الأدمن حذف');
+  r = await hop(adminToken, 'payments', 'delete', undefined, 'pay-2');
+  assert.strictEqual(r.body.ok, true, 'حذف الأدمن فشل');
+  inv = (await call('/api/hospital/state', {}, adminToken)).body.state.invoices.find(i => i.id === 'inv-1');
+  assert.strictEqual(inv.status, 'مدفوعة جزئيًا', 'حذف الدفعة لم يعيد حساب الفاتورة');
+  r = await call('/api/hospital/trash', {}, adminToken);
+  assert(r.body.trash.some(t => t.collection === 'payments' && t.id === 'pay-2'), 'المحذوف غير موجود في السلة');
+  r = await call('/api/hospital/trash', {}, acc.token);
+  assert.strictEqual(r.status, 403, 'غير الأدمن فتح السلة');
+  r = await hop(adminToken, 'payments', 'restore', undefined, 'pay-2');
+  assert.strictEqual(r.body.ok, true, 'الاسترجاع فشل');
+  inv = (await call('/api/hospital/state', {}, adminToken)).body.state.invoices.find(i => i.id === 'inv-1');
+  assert.strictEqual(inv.status, 'مدفوعة', 'استرجاع الدفعة لم يحدّث الفاتورة');
+  // طبيب لا يكتب نتيجة مختبر
+  r = await hop(nurse.token, 'labOrders', 'upsert', { id: 'lab-9', patientName: 'س', test: 'CBC', result: 'طبيعي', status: 'اكتمل' });
+  assert.strictEqual(r.body.ok, true);
+  r = await hop(docA.token, 'labOrders', 'upsert', { id: 'lab-9', patientName: 'س', test: 'CBC', result: 'مزور', status: 'اكتمل' });
+  assert.strictEqual(r.body.item.result, 'طبيعي', 'الطبيب عدّل نتيجة المختبر');
+  // واجهة هاتف: تنقل سفلي وبطاقات
+  assert(page.includes('bottomNav') && page.includes('data-label') && page.includes('renderTrash') && page.includes('canRead'),
+    'واجهة الهاتف/القراءة/السلة غير موجودة');
+  console.log('✅ 9.8: قراءة حسب الدور، حذف آمن وسلة، صرف/مخزون، تنويم/سرير، دفع/فاتورة');
+
   sAdmin.disconnect();
 
   sDoc.disconnect(); sDesk.disconnect();

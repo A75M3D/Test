@@ -71,6 +71,9 @@ async function main() {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'TestAdmin@2027' }),
   })).json();
+  await fetch(base + '/api/hospital/change-password', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + loginRes.token },
+    body: JSON.stringify({ current: 'TestAdmin@2027', next: 'TestAdmin@2028' }) });
   const info = await (await fetch(base + '/api/info', {
     headers: { Authorization: 'Bearer ' + loginRes.token },
   })).json();

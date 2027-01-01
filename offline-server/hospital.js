@@ -13,7 +13,20 @@ const ROLES = {
 const COLLECTIONS = ['patients','appointments','doctors','departments','visits','prescriptions',
   'medicines','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
 
-/* صلاحيات الكتابة لكل دور (القراءة للجميع داخل المستشفى، عدا المستخدمين للأدمن) */
+/* صلاحيات القراءة حسب الدور: أقل امتياز — المحاسب لا يرى التشخيصات،
+   والاستقبال لا يرى الفواتير ولا النتائج السريرية، والصيدلي لا يرى الكشف */
+const READ = {
+  admin: COLLECTIONS,
+  doctor: ['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','rooms','beds','admissions','emergencies'],
+  nurse: ['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','rooms','beds','admissions','emergencies'],
+  pharmacist: ['patients','doctors','departments','prescriptions','medicines'],
+  lab: ['patients','doctors','departments','labOrders'],
+  radiology: ['patients','doctors','departments','radiologyOrders'],
+  reception: ['patients','appointments','doctors','departments','rooms','beds','admissions','emergencies'],
+  accountant: ['patients','appointments','doctors','departments','invoices','payments','admissions'],
+};
+const canRead = (role, col) => Array.isArray(READ[role]) && READ[role].includes(col);
+/* صلاحيات الكتابة لكل دور */
 const WRITE = {
   admin: COLLECTIONS,
   doctor: ['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],
@@ -100,6 +113,10 @@ function initHospital(app, io, db) {
     deleteSession: db.prepare('DELETE FROM h_sessions WHERE token = ?'),
     deleteUserSessions: db.prepare('DELETE FROM h_sessions WHERE user_id = ?'),
     allEntities: db.prepare('SELECT collection, data FROM h_entities WHERE deleted = 0 ORDER BY updated_at'),
+    entity: db.prepare('SELECT collection, id, data, deleted FROM h_entities WHERE collection=? AND id=?'),
+    entityByName: db.prepare("SELECT collection, id, data, deleted FROM h_entities WHERE collection=? AND deleted=0"),
+    deletedEntities: db.prepare('SELECT collection, id, data, updated_at FROM h_entities WHERE deleted=1 ORDER BY updated_at DESC LIMIT 200'),
+    restoreEntity: db.prepare('UPDATE h_entities SET deleted=0, updated_at=? WHERE collection=? AND id=? AND deleted=1'),
     upsertEntity: db.prepare(`INSERT INTO h_entities (collection, id, data, updated_at, deleted) VALUES (?,?,?,?,0)
       ON CONFLICT(collection, id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, deleted=0`),
     deleteEntity: db.prepare('UPDATE h_entities SET deleted=1, updated_at=? WHERE collection=? AND id=?'),
@@ -148,15 +165,44 @@ function initHospital(app, io, db) {
     const u = q.userById.get(s.user_id);
     return u && u.active && (u.status || 'approved') === 'approved' ? u : null;
   }
-  function state() {
+  const sanitize = (role, col, item) => {
+    if (!item || col !== 'patients' || role === 'admin' || role === 'doctor' || role === 'nurse' || role === 'reception') return item;
+    const it = { ...item };
+    if (role === 'accountant') { delete it.allergies; delete it.chronic; delete it.address; delete it.blood; }
+    if (role === 'lab' || role === 'radiology') { delete it.address; delete it.phone; delete it.chronic; }
+    if (role === 'pharmacist') { delete it.address; delete it.phone; delete it.chronic; }
+    return it;
+  };
+  function state(role) {
     const out = {};
     for (const c of COLLECTIONS) out[c] = [];
-    for (const r of q.allEntities.all()) { try { out[r.collection].push(JSON.parse(r.data)); } catch {} }
+    for (const r of q.allEntities.all()) {
+      if (role && !canRead(role, r.collection)) continue;
+      try { out[r.collection].push(sanitize(role, r.collection, JSON.parse(r.data))); } catch {}
+    }
     return out;
   }
+  const findByName = (col, name) => {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return null;
+    for (const r of q.entityByName.all(col)) {
+      try { const d = JSON.parse(r.data); if (String(d.name || '').trim().toLowerCase() === n) return d; } catch {}
+    }
+    return null;
+  };
+  const prevOf = (col, id) => { const r = q.entity.get(col, id); if (!r || r.deleted) return null; try { return JSON.parse(r.data); } catch { return null; } };
+  const saveEntity = (col, item, now, user) => {
+    const it = { ...item, updatedAt: now, updatedBy: user.username };
+    q.upsertEntity.run(col, it.id, JSON.stringify(it), now);
+    return it;
+  };
 
   const ns = io.of('/hospital');
   const broadcast = (event, payload) => ns.emit(event, payload);
+  /* بث تغيير قسم لمن يملك قراءته فقط — لا تسريب سريري/مالي عبر السوكت */
+  const broadcastChanged = (col, payload) => {
+    for (const sk of ns.sockets.values()) if (sk.hUser && canRead(sk.hUser.role, col)) sk.emit('h:changed', { ...payload, item: sanitize(sk.hUser.role, col, payload.item) });
+  };
   const broadcastTo = (userId, event, payload) => ns.to('user:' + userId).emit(event, payload);
   const kickUser = userId => { try { ns.in('user:' + userId).disconnectSockets(true); } catch {} };
   const broadcastUsers = byName => {
@@ -174,11 +220,14 @@ function initHospital(app, io, db) {
     if (q.seenOp.get(op.opId)) return { ok: true, duplicate: true };
     const col = op.collection;
     if (!COLLECTIONS.includes(col)) return { ok: false, error: 'قسم غير معروف' };
+    if ((op.action === 'delete' || op.action === 'restore') && user.role !== 'admin')
+      return { ok: false, error: 'الحذف والاسترجاع لمدير النظام فقط — عدّل العنصر أو راجع الأدمن' };
     if (!canWrite(user.role, col)) return { ok: false, error: `دورك (${ROLES[user.role]}) لا يملك صلاحية الكتابة في هذا القسم` };
     const now = new Date().toISOString();
     db.exec('BEGIN');
     try {
       let item = null;
+      const linked = []; /* تغييرات مترابطة تُبث مع العملية */
       if (op.action === 'upsert') {
         item = op.item;
         if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id)) { db.exec('ROLLBACK'); return { ok: false, error: 'معرّف عنصر غير صالح' }; }
@@ -186,31 +235,186 @@ function initHospital(app, io, db) {
         if (item.age !== undefined && Number(item.age) > 150) { db.exec('ROLLBACK'); return { ok: false, error: 'العمر غير منطقي' }; }
         if (JSON.stringify(item).length > 512 * 1024) { db.exec('ROLLBACK'); return { ok: false, error: 'بيانات العنصر كبيرة جدًا — الملفات تُرسل من قسم المراسلة' }; }
         if (col === 'invoices' && Number(item.discount || 0) > Number(item.amount || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'الخصم لا يمكن أن يتجاوز مبلغ الفاتورة' }; }
-        item = { ...item, updatedAt: now, updatedBy: user.username };
-        q.upsertEntity.run(col, item.id, JSON.stringify(item), now);
+        const prev = prevOf(col, item.id);
+        /* صلاحيات على مستوى الحقل والانتقال */
+        if (user.role === 'doctor' && (col === 'labOrders' || col === 'radiologyOrders')) {
+          const field = col === 'labOrders' ? 'result' : 'report';
+          item[field] = prev ? (prev[field] || '') : '';
+          if (!prev) item.status = 'جديد';
+          else if (item.status === 'اكتمل' && prev.status !== 'اكتمل') item.status = prev.status;
+        }
+        if (user.role === 'pharmacist' && col === 'prescriptions') {
+          if (!prev) { db.exec('ROLLBACK'); return { ok: false, error: 'الصيدلي يصرف وصفات الأطباء ولا ينشئ وصفة جديدة' }; }
+          item = { ...prev, status: item.status, qty: item.qty !== undefined ? item.qty : prev.qty };
+        }
+        if (col === 'prescriptions' && item.status === 'تم الصرف' && (!prev || prev.status !== 'تم الصرف') && !['pharmacist','admin'].includes(user.role)) {
+          db.exec('ROLLBACK'); return { ok: false, error: 'صرف الوصفة للصيدلي فقط' };
+        }
+        if (user.role === 'accountant' && col === 'invoices' && prev && Number(prev.paid || 0) > 0 &&
+            (Number(item.amount || 0) !== Number(prev.amount || 0) || Number(item.discount || 0) !== Number(prev.discount || 0) || item.patientName !== prev.patientName)) {
+          db.exec('ROLLBACK'); return { ok: false, error: 'فاتورة عليها دفعات: لا يُعدَّل مبلغها أو خصمها أو مريضها' };
+        }
+        if (col === 'appointments' && item.doctor && item.date && item.time) {
+          for (const r of q.entityByName.all('appointments')) { try { const d = JSON.parse(r.data);
+            if (d.id !== item.id && d.doctor === item.doctor && d.date === item.date && d.time === item.time && d.status !== 'ألغي') {
+              db.exec('ROLLBACK'); return { ok: false, error: `تعارض موعد: ${item.doctor} عنده موعد ${item.date} ${item.time}` }; } } catch {} }
+        }
+        if (col === 'invoices' && Number(item.amount || 0) <= 0) { db.exec('ROLLBACK'); return { ok: false, error: 'مبلغ الفاتورة يجب أن يكون أكبر من صفر' }; }
+        if (col === 'payments') {
+          if (Number(item.amount || 0) <= 0) { db.exec('ROLLBACK'); return { ok: false, error: 'المبلغ المدفوع يجب أن يكون أكبر من صفر' }; }
+          const invId0 = String(item.invoiceId || '').trim();
+          if (invId0 && !prevOf('invoices', invId0)) { db.exec('ROLLBACK'); return { ok: false, error: 'رقم الفاتورة المرتبطة غير موجود — اختر فاتورة من القائمة' }; }
+        }
+
+        /* ترابط: صرف الوصفة ينقص المخزون، وإلغاء الصرف يعيده، وتعديل الكمية يعدّل الفرق */
+        if (col === 'prescriptions') {
+          const wasDispensed = prev && prev.status === 'تم الصرف';
+          const isDispensed = item.status === 'تم الصرف';
+          const qtyOf = x => Math.max(1, Math.floor(Number(x && x.qty) || 1));
+          if (wasDispensed && (!isDispensed || prev.medicine !== item.medicine || qtyOf(prev) !== qtyOf(item))) {
+            const oldMed = findByName('medicines', prev.medicine);
+            if (oldMed) { oldMed.qty = Number(oldMed.qty || 0) + qtyOf(prev); linked.push(['medicines', saveEntity('medicines', oldMed, now, user)]); }
+          }
+          if (isDispensed && (!wasDispensed || prev.medicine !== item.medicine || qtyOf(prev) !== qtyOf(item))) {
+            const med = findByName('medicines', item.medicine);
+            if (!med) { db.exec('ROLLBACK'); return { ok: false, error: 'الدواء غير موجود في مخزون الصيدلية: ' + (item.medicine || '') }; }
+            if (med.expiry && med.expiry < now.slice(0,10)) { db.exec('ROLLBACK'); return { ok: false, error: `الدواء ${med.name} منتهي الصلاحية (${med.expiry}) — لا يُصرف` }; }
+            if (Number(med.qty || 0) < qtyOf(item)) { db.exec('ROLLBACK'); return { ok: false, error: `مخزون ${med.name} لا يكفي: المتاح ${Number(med.qty || 0)} والمطلوب ${qtyOf(item)}` }; }
+            med.qty = Number(med.qty || 0) - qtyOf(item);
+            linked.push(['medicines', saveEntity('medicines', med, now, user)]);
+          }
+        }
+
+        /* ترابط: التنويم يشغل السرير، والخروج/التحويل يحرّره، وسرير مشغول بمريض آخر يُرفض */
+        if (col === 'admissions') {
+          const wasActive = prev && prev.status === 'منوم';
+          const isActive = item.status === 'منوم';
+          if (wasActive && (!isActive || prev.bed !== item.bed)) {
+            const oldBed = findByName('beds', prev.bed);
+            if (oldBed && oldBed.patientName === prev.patientName) {
+              oldBed.status = 'شاغر'; oldBed.patientName = '';
+              linked.push(['beds', saveEntity('beds', oldBed, now, user)]);
+            }
+          }
+          if (isActive && !item.bed) { db.exec('ROLLBACK'); return { ok: false, error: 'التنويم يحتاج سريرًا — اختر السرير' }; }
+          if (isActive) {
+            for (const r of q.entityByName.all('admissions')) { try { const d = JSON.parse(r.data);
+              if (d.id !== item.id && d.status === 'منوم' && d.patientName === item.patientName) {
+                db.exec('ROLLBACK'); return { ok: false, error: `المريض ${item.patientName} منوم أصلًا في ${d.bed || 'سرير آخر'}` }; } } catch {} }
+          }
+          if (prev && prev.status === 'منوم' && item.status !== 'منوم' && !item.dischargeDate) item.dischargeDate = now.slice(0,10);
+          if (isActive && item.bed) {
+            const bed = findByName('beds', item.bed);
+            if (!bed) { db.exec('ROLLBACK'); return { ok: false, error: 'السرير غير موجود: ' + item.bed }; }
+            if (bed.status === 'مشغول' && bed.patientName && bed.patientName !== item.patientName && !(prev && prev.bed === item.bed && bed.patientName === prev.patientName)) {
+              db.exec('ROLLBACK'); return { ok: false, error: `السرير ${bed.name} مشغول بالمريض ${bed.patientName}` };
+            }
+            if (bed.status === 'صيانة') { db.exec('ROLLBACK'); return { ok: false, error: `السرير ${bed.name} في الصيانة` }; }
+            bed.status = 'مشغول'; bed.patientName = item.patientName || '';
+            linked.push(['beds', saveEntity('beds', bed, now, user)]);
+          }
+        }
+
+        item = saveEntity(col, item, now, user);
+
+        /* ترابط: الدفع يحدّث حالة الفاتورة المرتبطة، وتعديله يعيد حساب القديمة والجديدة، والزائد يُرفض */
+        if (col === 'payments' || col === 'invoices') {
+          const ids = new Set();
+          if (col === 'invoices') ids.add(item.id);
+          else { if (item.invoiceId) ids.add(String(item.invoiceId).trim()); if (prev && prev.invoiceId) ids.add(String(prev.invoiceId).trim()); }
+          for (const invId of ids) {
+            if (!invId) continue;
+            const inv = prevOf('invoices', invId);
+            if (!inv) continue;
+            let paid = 0;
+            for (const r of q.entityByName.all('payments')) { try { const d = JSON.parse(r.data); if (String(d.invoiceId || '').trim() === invId) paid += Number(d.amount || 0); } catch {} }
+            const due = Math.max(0, Number(inv.amount || 0) - Number(inv.discount || 0));
+            if (paid > due) { db.exec('ROLLBACK'); return { ok: false, error: `الدفع يتجاوز المستحق: المستحق ${due} والمدفوع سيصبح ${paid}` }; }
+            inv.status = paid > 0 && paid >= due ? 'مدفوعة' : paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة';
+            inv.paid = paid; inv.remaining = Math.max(0, due - paid);
+            const saved = saveEntity('invoices', inv, now, user);
+            if (col === 'invoices' && invId === item.id) item = saved; else linked.push(['invoices', saved]);
+          }
+        }
       } else if (op.action === 'delete') {
+        if (user.role !== 'admin') { db.exec('ROLLBACK'); return { ok: false, error: 'الحذف لمدير النظام فقط — عدّل العنصر أو راجع الأدمن' }; }
         if (typeof op.itemId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
+        const victim = prevOf(col, op.itemId);
+        if (!victim) { db.exec('ROLLBACK'); return { ok: false, error: 'العنصر غير موجود' }; }
+        const referenced = (c2, pred) => { for (const r of q.entityByName.all(c2)) { try { if (pred(JSON.parse(r.data))) return true; } catch {} } return false; };
+        if (col === 'invoices' && referenced('payments', d => String(d.invoiceId || '').trim() === op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'فاتورة عليها دفعات — احذف الدفعات أولًا' }; }
+        if (col === 'medicines' && referenced('prescriptions', d => d.medicine === victim.name && d.status === 'تم الصرف')) { db.exec('ROLLBACK'); return { ok: false, error: 'دواء عليه وصفات مصروفة — لا يُحذف' }; }
+        if (col === 'beds' && victim.status === 'مشغول') { db.exec('ROLLBACK'); return { ok: false, error: 'سرير مشغول — أخرج المريض أولًا' }; }
+        if (col === 'patients' && ['visits','admissions','prescriptions','appointments','emergencies'].some(c2 => referenced(c2, d => d.patientName === victim.name))) { db.exec('ROLLBACK'); return { ok: false, error: 'مريض له سجلات مرتبطة — لا يُحذف حفاظًا على ملفه' }; }
         q.deleteEntity.run(now, col, op.itemId);
         item = { id: op.itemId };
+        /* عكس الآثار عند الحذف */
+        if (col === 'prescriptions' && victim.status === 'تم الصرف') {
+          const med = findByName('medicines', victim.medicine);
+          if (med) { med.qty = Number(med.qty || 0) + Math.max(1, Math.floor(Number(victim.qty) || 1)); linked.push(['medicines', saveEntity('medicines', med, now, user)]); }
+        }
+        if (col === 'admissions' && victim.status === 'منوم') {
+          const bed = findByName('beds', victim.bed);
+          if (bed && bed.patientName === victim.patientName) { bed.status = 'شاغر'; bed.patientName = ''; linked.push(['beds', saveEntity('beds', bed, now, user)]); }
+        }
+        if (col === 'payments' && victim.invoiceId) {
+          const inv = prevOf('invoices', String(victim.invoiceId).trim());
+          if (inv) { let paid = 0;
+            for (const r of q.entityByName.all('payments')) { try { const d = JSON.parse(r.data); if (String(d.invoiceId || '').trim() === String(victim.invoiceId).trim()) paid += Number(d.amount || 0); } catch {} }
+            const due = Math.max(0, Number(inv.amount || 0) - Number(inv.discount || 0));
+            inv.status = paid > 0 && paid >= due ? 'مدفوعة' : paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة';
+            inv.paid = paid; inv.remaining = Math.max(0, due - paid);
+            linked.push(['invoices', saveEntity('invoices', inv, now, user)]); }
+        }
+      } else if (op.action === 'restore') {
+        if (user.role !== 'admin') { db.exec('ROLLBACK'); return { ok: false, error: 'الاسترجاع لمدير النظام فقط' }; }
+        if (typeof op.itemId !== 'string') { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
+        const r = q.restoreEntity.run(now, col, op.itemId);
+        if (!r.changes) { db.exec('ROLLBACK'); return { ok: false, error: 'العنصر غير موجود في سلة المحذوفات' }; }
+        item = prevOf(col, op.itemId) || { id: op.itemId };
+        if (col === 'prescriptions' && item.status === 'تم الصرف') {
+          const med = findByName('medicines', item.medicine);
+          const need = Math.max(1, Math.floor(Number(item.qty) || 1));
+          if (!med || Number(med.qty || 0) < need) { db.exec('ROLLBACK'); return { ok: false, error: 'المخزون لا يكفي لاسترجاع وصفة مصروفة' }; }
+          med.qty = Number(med.qty || 0) - need; linked.push(['medicines', saveEntity('medicines', med, now, user)]);
+        }
+        if (col === 'admissions' && item.status === 'منوم' && item.bed) {
+          const bed = findByName('beds', item.bed);
+          if (!bed || (bed.status === 'مشغول' && bed.patientName !== item.patientName)) { db.exec('ROLLBACK'); return { ok: false, error: 'السرير لم يعد شاغرًا لاسترجاع التنويم' }; }
+          bed.status = 'مشغول'; bed.patientName = item.patientName || ''; linked.push(['beds', saveEntity('beds', bed, now, user)]);
+        }
+        if (col === 'payments' && item.invoiceId) {
+          const inv = prevOf('invoices', String(item.invoiceId).trim());
+          if (inv) { let paid = 0;
+            for (const rr of q.entityByName.all('payments')) { try { const d = JSON.parse(rr.data); if (String(d.invoiceId || '').trim() === String(item.invoiceId).trim()) paid += Number(d.amount || 0); } catch {} }
+            const due = Math.max(0, Number(inv.amount || 0) - Number(inv.discount || 0));
+            if (paid > due) { db.exec('ROLLBACK'); return { ok: false, error: 'استرجاع الدفعة يتجاوز مستحق الفاتورة' }; }
+            inv.status = paid > 0 && paid >= due ? 'مدفوعة' : paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة';
+            inv.paid = paid; inv.remaining = Math.max(0, due - paid);
+            linked.push(['invoices', saveEntity('invoices', inv, now, user)]); }
+        }
       } else { db.exec('ROLLBACK'); return { ok: false, error: 'إجراء غير معروف' }; }
       q.recordOp.run(op.opId, now);
       db.exec('COMMIT');
       audit(user, `${col}.${op.action}`, item.name || item.title || item.patientName || item.id);
-      broadcast('h:changed', { collection: col, action: op.action, item, by: user.name, at: now });
-      return { ok: true, item };
+      broadcastChanged(col, { collection: col, action: op.action === 'restore' ? 'upsert' : op.action, item, by: user.name, at: now });
+      for (const [c2, it2] of linked) broadcastChanged(c2, { collection: c2, action: 'upsert', item: it2, by: user.name, at: now });
+      return { ok: true, item, linked: linked.map(([c2, it2]) => ({ collection: c2, item: it2 })) };
     } catch (e) { try { db.exec('ROLLBACK'); } catch {} return { ok: false, error: 'خطأ في السيرفر' }; }
   }
 
   /* حد محاولات الدخول/التسجيل/تغيير كلمة المرور لكل IP+اسم — ضد التخمين والإغراق */
   const attempts = new Map();
-  const attemptKey = (req, name) => (req.ip || '') + '|' + String(name || '').toLowerCase();
+  const attemptKey = (req, name) => (req.ip || '') + '|' + String(name || '').trim().toLowerCase();
   const tooManyAttempts = (key, max) => {
     const now = Date.now();
     const list = (attempts.get(key) || []).filter(t => now - t < 5 * 60e3);
     attempts.set(key, list);
     return list.length >= max;
   };
-  const noteAttempt = key => { const list = attempts.get(key) || []; list.push(Date.now()); attempts.set(key, list); };
+  const noteAttempt = key => { const list = attempts.get(key) || []; list.push(Date.now()); attempts.set(key, list);
+    if (attempts.size > 5000) { const cutoff = Date.now() - 5 * 60e3;
+      for (const [k, v] of attempts) if (!v.some(t => t >= cutoff)) attempts.delete(k); } };
   const clearAttempts = key => attempts.delete(key);
   const DUMMY = hashPassword(crypto.randomBytes(16).toString('hex'));
 
@@ -227,7 +431,7 @@ function initHospital(app, io, db) {
   const needAdmin = (req, res, next) => req.hUser.must_change ? res.status(403).json({ ok: false, error: 'غيّر كلمة المرور الأولى أولًا' }) : req.hUser.role === 'admin' ? next()
     : res.status(403).json({ ok: false, error: 'هذا الإجراء لمدير النظام فقط' });
 
-  const validAvatar = a => a === '' || (typeof a === 'string' &&
+  const validAvatar = a => a === '' || (typeof a === 'string' && a.length <= 2 * 1024 * 1024 &&
     /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(a));
   const cleanPhone = v => String(v || '').replace(/[^+0-9]/g, '').replace(/(?!^)\+/g, '').slice(0, 20);
   const validPhone = v => v === '' || /^\+?[0-9]{7,15}$/.test(v);
@@ -240,7 +444,7 @@ function initHospital(app, io, db) {
   const SOUND_KINDS = ['notify', 'message', 'login', 'success', 'error'];
   const SOUND_PRESETS = ['default', 'bell', 'soft', 'digital', 'classic'];
   const validSound = v => v === '' || SOUND_PRESETS.includes(v) ||
-    (typeof v === 'string' && /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac);base64,[A-Za-z0-9+/=]+$/.test(v));
+    (typeof v === 'string' && v.length <= 2 * 1024 * 1024 && /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4|aac);base64,[A-Za-z0-9+/=]+$/.test(v));
   const sounds = () => { try { const r = q.getSetting.get('hospital_sounds'); const o = r ? JSON.parse(r.value) : {}; const out = {}; SOUND_KINDS.forEach(k => out[k] = validSound(o[k] || '') ? (o[k] || '') : ''); return out; } catch { return {}; } };
   const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '', sounds: sounds() }; };
   /* صورة بروفايل المستشفى: تُقرأ قبل الدخول، ويغيّرها الأدمن فقط */
@@ -314,7 +518,7 @@ function initHospital(app, io, db) {
     q.deleteExpiredSessions.run(new Date(Date.now() - SESSION_DAYS * 864e5).toISOString());
     q.insertSession.run(tokenHash(token), u.id, new Date().toISOString());
     audit(u, 'login', '');
-    res.json({ ok: true, token, user: pub(u), roles: ROLES, write: WRITE[u.role] || [], pendingCount: u.role === 'admin' ? q.pendingCount.get().n : 0 });
+    res.json({ ok: true, token, user: pub(u), roles: ROLES, write: WRITE[u.role] || [], read: READ[u.role] || [], pendingCount: u.role === 'admin' ? q.pendingCount.get().n : 0 });
   });
   app.post(base + '/logout', needAuth, (req, res) => {
     const th = tokenHash((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
@@ -324,7 +528,7 @@ function initHospital(app, io, db) {
     res.json({ ok: true });
   });
   app.get(base + '/me', needAuth, (req, res) =>
-    res.json({ ok: true, user: pub(req.hUser), roles: ROLES, write: WRITE[req.hUser.role] || [],
+    res.json({ ok: true, user: pub(req.hUser), roles: ROLES, write: WRITE[req.hUser.role] || [], read: READ[req.hUser.role] || [],
       pendingCount: req.hUser.role === 'admin' ? q.pendingCount.get().n : 0 }));
   app.put(base + '/me/profile', needAuth, (req, res) => {
     const p = profileOf(req.body || {}, req.hUser);
@@ -341,7 +545,10 @@ function initHospital(app, io, db) {
     broadcastUsers(user.name);
     res.json({ ok: true, user });
   });
-  app.get(base + '/state', needAuth, (req, res) => res.json({ ok: true, state: state() }));
+  app.get(base + '/state', needAuth, (req, res) => res.json({ ok: true, state: state(req.hUser.role) }));
+  app.get(base + '/trash', needAuth, needAdmin, (req, res) => res.json({ ok: true,
+    trash: q.deletedEntities.all().map(r => { let d = {}; try { d = JSON.parse(r.data); } catch {}
+      return { collection: r.collection, id: r.id, label: d.name || d.patientName || d.title || r.id, deletedAt: r.updated_at }; }) }));
   app.post(base + '/op', needAuth, (req, res) => {
     const r = applyOp(req.hUser, req.body);
     res.status(r.ok ? 200 : 403).json(r);
@@ -446,7 +653,7 @@ function initHospital(app, io, db) {
   const pubMessage = m => ({ id: m.id, fromId: m.from_id, toId: m.to_id, body: m.body,
     fileName: m.file_name, fileType: m.file_type, fileSize: m.file_size,
     hasFile: !!(m.has_file || m.file_data), createdAt: m.created_at, readAt: m.read_at });
-  const cleanFileName = n => String(n || 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 180) || 'file';
+  const cleanFileName = n => String(n || 'file').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').slice(0, 180) || 'file';
   const cleanFileType = t => String(t || 'application/octet-stream').replace(/[^\w!#$&^_.+\/-]/g, '').slice(0, 120) || 'application/octet-stream';
   const recipientOf = (req, toId) => {
     const to = typeof toId === 'string' ? q.userById.get(toId) : null;
@@ -647,19 +854,21 @@ function initHospital(app, io, db) {
     if (!user || user.must_change) return next(new Error('unauthorized'));
     socket.hUser = user;
     socket.hTokenHash = tokenHash(socket.handshake.auth.token);
+    socket.hToken = socket.handshake.auth.token;
     next();
   });
   ns.on('connection', (socket) => {
     socket.join('user:' + socket.hUser.id);
-    socket.emit('h:state', state());
+    socket.emit('h:state', state(socket.hUser.role));
     socket.on('h:op', (op, ack) => {
+      if (!authUser(socket.hToken)) { if (typeof ack === 'function') ack({ ok: false, error: 'انتهت الجلسة — سجّل الدخول من جديد' }); socket.disconnect(true); return; }
       const r = applyOp(socket.hUser, op);
       if (typeof ack === 'function') ack(r);
-      if (!r.ok) socket.emit('h:state', state());
+      if (!r.ok) socket.emit('h:state', state(socket.hUser.role));
     });
   });
 
-  return { ROLES, COLLECTIONS, WRITE, canWrite, state, applyOp, authUser, DEFAULT_ADMIN };
+  return { ROLES, COLLECTIONS, WRITE, READ, canWrite, canRead, state, applyOp, authUser, DEFAULT_ADMIN };
 }
 
 /* بيانات بداية واقعية حتى يظهر النظام حيًا من أول فتح (تُحذف وتُعدّل من الواجهة) */
@@ -707,4 +916,4 @@ function seedIfEmpty(db, q) {
     for (const item of items) q.upsertEntity.run(col, item.id, JSON.stringify(item), now);
 }
 
-module.exports = { initHospital, ROLES, COLLECTIONS, WRITE, canWrite, DEFAULT_ADMIN };
+module.exports = { initHospital, ROLES, COLLECTIONS, WRITE, READ, canWrite, canRead, DEFAULT_ADMIN };
