@@ -202,6 +202,10 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
 .composer textarea{flex:1;min-width:180px;resize:vertical;min-height:48px}
 .attach-name{font-weight:900;color:#0b3d91;font-size:13.5px}
 @media(max-width:880px){.msg-grid{grid-template-columns:1fr}.msg-users{max-height:34dvh}.bubble{max-width:90%}}
+.pw-wrap{position:relative;display:block}
+.pw-wrap .field{padding-inline-end:52px}
+.pw-eye{position:absolute;inset-inline-end:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;border-radius:10px;background:rgba(219,234,254,.95);color:#0b3d91;font-size:19px;line-height:1;cursor:pointer;display:grid;place-items:center}
+.pw-eye:hover,.pw-eye:focus-visible{background:#0b3d91;color:#fff;outline:2px solid #bfdbfe;outline-offset:1px}
 </style>
 </head>
 <body>
@@ -1128,6 +1132,22 @@ applyLang();
  try{const r=await api('/me');me=r.user;writeCols=r.write||[];localMode=false;await enterApp();}
  catch(e){if(e.status===401){token='';localStorage.removeItem('zahraa_token');} /* انقطاع مؤقت لا يمسح الجلسة ولا الطابور */}
 })();
+
+// زر إظهار/إخفاء كلمة السر لكل حقول كلمة المرور (تسجيل الدخول، المستخدمون، تغيير كلمة المرور)
+function enhancePasswordFields(root=document){
+  root.querySelectorAll('input[type="password"]:not([data-pw-eye])').forEach(inp=>{
+    inp.dataset.pwEye='1';
+    const wrap=document.createElement('span');wrap.className='pw-wrap';
+    inp.parentNode.insertBefore(wrap,inp);wrap.appendChild(inp);
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='pw-eye';btn.textContent='👁️';
+    const label=()=>{const en=document.documentElement.lang==='en';const shown=inp.type==='text';btn.title=shown?(en?'Hide password':'إخفاء كلمة السر'):(en?'Show password':'إظهار كلمة السر');btn.setAttribute('aria-label',btn.title);btn.setAttribute('aria-pressed',shown?'true':'false');btn.textContent=shown?'🙈':'👁️';};
+    btn.addEventListener('click',()=>{inp.type=inp.type==='password'?'text':'password';label();inp.focus();});
+    wrap.appendChild(btn);label();
+  });
+}
+enhancePasswordFields();
+new MutationObserver(m=>m.forEach(x=>x.addedNodes.forEach(n=>{if(n.nodeType===1)enhancePasswordFields(n);}))).observe(document.body,{childList:true,subtree:true});
 </script>
 </body>
 </html>
