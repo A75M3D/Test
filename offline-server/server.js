@@ -133,6 +133,11 @@ app.post('/api/op', (req, res) => {
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true } });
 
+/* مستشفى الزهراء على نفس السيرفر والقاعدة: /hospital.html + /api/hospital */
+const { initHospital } = require('./hospital.js');
+const hospital = initHospital(app, io, db);
+app.get('/hospital', (req, res) => res.redirect('/hospital.html'));
+
 io.on('connection', (socket) => { console.log('جهاز متصل:', socket.handshake.address);
   socket.on('hello', (payload) => {
     if (importInitial(payload)) io.emit('state', state());
@@ -222,4 +227,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, server, io, applyOp, state, db, classifyInterface, lanAddresses, serverInfo };
+module.exports = { app, server, io, applyOp, state, db, classifyInterface, lanAddresses, serverInfo, hospital };
