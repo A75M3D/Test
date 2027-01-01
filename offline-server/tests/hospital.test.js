@@ -153,6 +153,27 @@ async function main() {
     assert.strictEqual(rr.body.ok, true, 'إتمام الإرسال المتقطع فشل: ' + JSON.stringify(rr.body));
     return rr.body.message;
   };
+  // مكالمة صوتية عبر الشبكة: إشارة WebRTC تمر بين عميلين، وغير المتصل يُرفض
+  const offerEv = new Promise(res => sDoc.on('h:call-offer', res));
+  let callAck = await new Promise(res => sDesk.emit('h:call-offer',
+    { to: docRow.id, sdp: { type: 'offer', sdp: 'v=0 test-offer' } }, res));
+  assert.strictEqual(callAck.ok, true, 'إشارة المكالمة رُفضت: ' + JSON.stringify(callAck));
+  const offerGot = await offerEv;
+  assert.strictEqual(offerGot.from, deskRow.id); assert.strictEqual(offerGot.sdp.sdp, 'v=0 test-offer');
+  const answerEv = new Promise(res => sDesk.on('h:call-answer', res));
+  callAck = await new Promise(res => sDoc.emit('h:call-answer',
+    { to: deskRow.id, sdp: { type: 'answer', sdp: 'v=0 test-answer' } }, res));
+  assert.strictEqual(callAck.ok, true);
+  assert.strictEqual((await answerEv).sdp.sdp, 'v=0 test-answer');
+  const iceEv = new Promise(res => sDoc.on('h:call-ice', res));
+  await new Promise(res => sDesk.emit('h:call-ice', { to: docRow.id, candidate: { candidate: 'candidate:1 udp host' } }, res));
+  assert.strictEqual((await iceEv).candidate.candidate, 'candidate:1 udp host');
+  callAck = await new Promise(res => sDesk.emit('h:call-offer', { to: 'no-such-user', sdp: { type: 'offer', sdp: 'x' } }, res));
+  assert.strictEqual(callAck.ok, false, 'مكالمة لمستخدم وهمي قُبلت');
+  assert(page.includes('startCall') && page.includes('RTCPeerConnection') && page.includes('call-btn'),
+    'زر/منطق المكالمة الصوتية غير موجود في الواجهة');
+  console.log('✅ مكالمات صوتية: إشارة WebRTC بين عميلين عبر السيرفر المحلي (offer/answer/ICE)');
+
   const bigImg = Buffer.alloc(5 * 1024 * 1024 + 123, 7); // صورة أكبر من الحد القديم 4MB
   const imgEv = new Promise(res => sDoc.on('h:message', m => { if (m.fileName === 'صورة-كبيرة.jpg') res(m); }));
   const imgMsg = await sendChunked(desk.token, docRow.id, 'صورة-كبيرة.jpg', 'image/jpeg', bigImg, 'صورة من الاستقبال');
@@ -184,6 +205,11 @@ async function main() {
   r = await call('/api/hospital/messages/users');
   assert.strictEqual(r.status, 401, 'مراسلة دون دخول قُبلت');
   assert(page.includes('renderMessages') && page.includes('printGeneric'), 'واجهة المراسلة/طباعة المستندات غير موجودة');
+  assert(page.includes('micBtn') && page.includes('MediaRecorder') && page.includes('toggleVoice') && page.includes('upzone') && page.includes('user-card'),
+    'الريكورد الصوتي/الرفع الحديث/بطاقات المستخدمين غير موجودة في الواجهة');
+  r = await call('/api/hospital/messages/users', {}, doc.token);
+  const deskLast = r.body.users.find(u => u.id === deskRow.id);
+  assert(deskLast && deskLast.lastMsg && deskLast.lastMsg.createdAt, 'معاينة آخر رسالة غير موجودة في قائمة المحادثات');
 
   // بروفايل أي مستخدم بنفسه: اسم وتخصص وواتساب ومكالمات وصورة، وبث لحظي وظهور في المراسلة
   const selfProfEv = new Promise(res => sDesk.on('h:profile', p => { if (p.userId === docRow.id && p.specialty === 'باطنية') res(p); }));
@@ -429,6 +455,70 @@ async function main() {
   assert(page.includes('bottomNav') && page.includes('data-label') && page.includes('renderTrash') && page.includes('canRead'),
     'واجهة الهاتف/القراءة/السلة غير موجودة');
   console.log('✅ 9.8: قراءة حسب الدور، حذف آمن وسلة، صرف/مخزون، تنويم/سرير، دفع/فاتورة');
+
+  /* ===== الصيدلية: بيع ينقص العداد، شراء يزيده، فاتورة ودفعة مرتبطتان ===== */
+  const stateOf = async token => (await call('/api/hospital/state', {}, token)).body.state;
+  const medQty = async () => Number((await stateOf(adminToken)).medicines.find(m => m.id === 'med-1').qty);
+  const q0 = await medQty();
+  // بيع للمريض: العداد ينقص، فاتورة مرتبطة جزئية، دفعة مرتبطة
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'sale-1', type: 'بيع للمريض', patientName: 'مريض المزامنة', medicine: med.name, qty: 2, unitPrice: 100, discount: 10, paid: 150, method: 'نقدًا', status: 'مكتملة', date: '2027-01-01' });
+  assert.strictEqual(r.body.ok, true, 'بيع الصيدلية فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(r.body.item.total, 200); assert.strictEqual(r.body.item.remaining, 40);
+  assert.strictEqual(await medQty(), q0 - 2, 'عداد المخزون لم ينقص عند البيع');
+  let st = await stateOf(adminToken);
+  let pinv = st.invoices.find(i => i.id === 'inv-sale-1');
+  assert(pinv && pinv.status === 'مدفوعة جزئيًا' && pinv.paid === 150 && pinv.remaining === 40, 'فاتورة البيع المرتبطة خاطئة: ' + JSON.stringify(pinv));
+  assert(st.payments.some(x => x.id === 'pay-sale-1' && x.amount === 150 && x.invoiceId === 'inv-sale-1'), 'دفعة البيع المرتبطة غير موجودة');
+  // بيع أكبر من المتاح يُرفض والعداد ثابت، وغير الصيدلي لا يبيع
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'sale-big', type: 'بيع للمريض', patientName: 'س', medicine: med.name, qty: q0 + 100, unitPrice: 100, status: 'مكتملة' });
+  assert.strictEqual(r.body.ok, false, 'بيع أكبر من المخزون قُبل');
+  assert.strictEqual(await medQty(), q0 - 2, 'العداد تغيّر بعد بيع مرفوض');
+  r = await hop(docA.token, 'pharmacyTxns', 'upsert', { id: 'sale-doc', type: 'بيع للمريض', patientName: 'س', medicine: med.name, qty: 1, unitPrice: 100, status: 'مكتملة' });
+  assert.strictEqual(r.body.ok, false, 'الطبيب باع من الصيدلية');
+  // شراء للمخزون يزيد العداد، وشراء دواء جديد ينشئه في المخزون
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'buy-1', type: 'شراء للمخزون', supplier: 'شركة الأدوية', medicine: med.name, qty: 5, unitPrice: 60, paid: 300, status: 'مكتملة', date: '2027-01-01' });
+  assert.strictEqual(r.body.ok, true, 'شراء المخزون فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(await medQty(), q0 + 3, 'عداد المخزون لم يزد عند الشراء');
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'buy-new', type: 'شراء للمخزون', supplier: 'شركة الأدوية', medicine: 'دواء جديد اختبار', qty: 4, unitPrice: 50, salePrice: 80, unit: 'علبة', paid: 200, status: 'مكتملة', date: '2027-01-01' });
+  assert.strictEqual(r.body.ok, true, 'شراء دواء جديد فشل: ' + JSON.stringify(r.body));
+  st = await stateOf(adminToken);
+  assert.strictEqual(Number(st.medicines.find(m => m.name === 'دواء جديد اختبار').qty), 4, 'الدواء الجديد لم يدخل العداد');
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'sale-new', type: 'بيع للمريض', patientName: 'س', medicine: 'دواء جديد اختبار', qty: 4, unitPrice: 80, paid: 320, status: 'مكتملة', date: '2027-01-01' });
+  assert.strictEqual(r.body.ok, true, 'بيع آخر علبة فشل: ' + JSON.stringify(r.body));
+  st = await stateOf(adminToken);
+  assert.strictEqual(Number(st.medicines.find(m => m.name === 'دواء جديد اختبار').qty), 0, 'العداد لم يصل صفرًا بعد بيع آخر علبة');
+  assert.strictEqual(st.invoices.find(i => i.id === 'inv-sale-new').status, 'مدفوعة', 'فاتورة البيع الكامل ليست مدفوعة');
+  // إلغاء شراء بيع مخزونه يُرفض، وبيع منتهي الصلاحية يُرفض
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'buy-new', type: 'شراء للمخزون', supplier: 'شركة الأدوية', medicine: 'دواء جديد اختبار', qty: 4, unitPrice: 50, paid: 200, status: 'ملغاة', date: '2027-01-01' });
+  assert.strictEqual(r.body.ok, false, 'إلغاء شراء مباع المخزون قُبل');
+  r = await hop(pharm.token, 'medicines', 'upsert', { id: 'med-exp', name: 'دواء منتهي اختبار', qty: 10, price: 10, unit: 'علبة', expiry: '2020-01-01', low: 1 });
+  assert.strictEqual(r.body.ok, true);
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { id: 'sale-exp', type: 'بيع للمريض', patientName: 'س', medicine: 'دواء منتهي اختبار', qty: 1, unitPrice: 10, paid: 10, status: 'مكتملة' });
+  assert.strictEqual(r.body.ok, false, 'بيع منتهي الصلاحية قُبل');
+  // إلغاء البيع يعيد العداد ويحذف الفاتورة والدفعة، وإعادته تعكسهما
+  const sale1 = { id: 'sale-1', type: 'بيع للمريض', patientName: 'مريض المزامنة', medicine: med.name, qty: 2, unitPrice: 100, discount: 10, paid: 150, method: 'نقدًا', date: '2027-01-01' };
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { ...sale1, status: 'ملغاة' });
+  assert.strictEqual(r.body.ok, true, 'إلغاء البيع فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(await medQty(), q0 + 5, 'العداد لم يعد عند إلغاء البيع');
+  st = await stateOf(adminToken);
+  assert(!st.invoices.some(i => i.id === 'inv-sale-1') && !st.payments.some(x => x.id === 'pay-sale-1'), 'فاتورة/دفعة البيع الملغي باقية');
+  r = await hop(pharm.token, 'pharmacyTxns', 'upsert', { ...sale1, status: 'مكتملة' });
+  assert.strictEqual(r.body.ok, true);
+  assert.strictEqual(await medQty(), q0 + 3, 'العداد لم ينقص عند إعادة البيع');
+  // حذف الأدمن يعكس البيع، والاسترجاع يعيده بفاتورته
+  r = await hop(adminToken, 'pharmacyTxns', 'delete', undefined, 'sale-1');
+  assert.strictEqual(r.body.ok, true, 'حذف البيع فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(await medQty(), q0 + 5, 'العداد لم يعد عند حذف البيع');
+  r = await hop(adminToken, 'pharmacyTxns', 'restore', undefined, 'sale-1');
+  assert.strictEqual(r.body.ok, true, 'استرجاع البيع فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(await medQty(), q0 + 3, 'العداد لم ينقص عند استرجاع البيع');
+  st = await stateOf(acc.token);
+  assert(st.pharmacyTxns.length >= 3 && st.invoices.some(i => i.id === 'inv-sale-1'), 'المحاسب لا يرى عمليات/فواتير الصيدلية');
+  st = await stateOf(pharm.token);
+  assert(st.invoices.some(i => i.id === 'inv-sale-1') && st.payments.some(x => x.id === 'pay-sale-1'), 'الصيدلي لا يرى فاتورته المرتبطة');
+  assert(page.includes('openPharmacyTxn') && page.includes('stock-counter') && page.includes('btn-sale') && page.includes('dispensePrescription'),
+    'أزرار بيع/شراء/صرف وعداد المخزون غير موجودة في الواجهة');
+  console.log('✅ الصيدلية: بيع ينقص العداد، شراء يزيده، صرف، فاتورة ودفعة مرتبطتان، إلغاء/حذف/استرجاع يعكس الأثر');
 
   /* ===== قائمة الأطباء: كل طبيب مسجل يظهر تلقائيًا ===== */
   const doctorsOf = async () => (await call('/api/hospital/state', {}, adminToken)).body.state.doctors;

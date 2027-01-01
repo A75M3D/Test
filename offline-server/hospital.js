@@ -11,7 +11,7 @@ const ROLES = {
   lab: 'فني مختبر', radiology: 'فني أشعة', reception: 'استقبال', accountant: 'محاسب',
 };
 const COLLECTIONS = ['patients','appointments','doctors','departments','visits','prescriptions',
-  'medicines','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
+  'medicines','pharmacyTxns','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
 
 /* صلاحيات القراءة حسب الدور: أقل امتياز — المحاسب لا يرى التشخيصات،
    والاستقبال لا يرى الفواتير ولا النتائج السريرية، والصيدلي لا يرى الكشف */
@@ -19,11 +19,11 @@ const READ = {
   admin: COLLECTIONS,
   doctor: ['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','rooms','beds','admissions','emergencies'],
   nurse: ['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','rooms','beds','admissions','emergencies'],
-  pharmacist: ['patients','doctors','departments','prescriptions','medicines'],
+  pharmacist: ['patients','doctors','departments','prescriptions','medicines','pharmacyTxns','invoices','payments'],
   lab: ['patients','doctors','departments','labOrders'],
   radiology: ['patients','doctors','departments','radiologyOrders'],
   reception: ['patients','appointments','doctors','departments','rooms','beds','admissions','emergencies'],
-  accountant: ['patients','appointments','doctors','departments','invoices','payments','admissions'],
+  accountant: ['patients','appointments','doctors','departments','medicines','pharmacyTxns','invoices','payments','admissions'],
 };
 const canRead = (role, col) => Array.isArray(READ[role]) && READ[role].includes(col);
 /* صلاحيات الكتابة لكل دور */
@@ -31,7 +31,7 @@ const WRITE = {
   admin: COLLECTIONS,
   doctor: ['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],
   nurse: ['visits','admissions','emergencies','beds','appointments'],
-  pharmacist: ['medicines','prescriptions'],
+  pharmacist: ['medicines','prescriptions','pharmacyTxns'],
   lab: ['labOrders'],
   radiology: ['radiologyOrders'],
   reception: ['patients','appointments','emergencies','admissions'],
@@ -84,13 +84,17 @@ function initHospital(app, io, db) {
      إيميلًا محليًا من اسمها القديم (admin -> admin@alzahraa.local) حتى لا
      يُقفل صاحبها، ويغيّره لاحقًا من بروفايله. كلمات المرور لا تتغير. */
   {
-    const rows = db.prepare('SELECT id, username, email FROM h_users').all();
-    const taken = new Set(rows.map(r => normEmail(r.email)).filter(Boolean));
+    const rows = db.prepare('SELECT id, username, email, role FROM h_users').all();
+    /* إصلاح ترحيل سابق خاطئ: حساب باسم مستخدم قديم أخذ user@alzahraa.local */
+    const broken = r => /^user(\+\d+)?@alzahraa\.local$/.test(normEmail(r.email))
+      && String(r.username || '').trim() && String(r.username).trim().toLowerCase() !== 'user';
+    const taken = new Set(rows.filter(r => !broken(r)).map(r => normEmail(r.email)).filter(e => e && validEmail(e)));
     const setEmail = db.prepare('UPDATE h_users SET email=? WHERE id=?');
     for (const r of rows) {
       let em = normEmail(r.email);
-      if (em && validEmail(em)) { if (em !== r.email) setEmail.run(em, r.id); continue; }
-      const baseName = String(r.username || 'user').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'user';
+      if (em && validEmail(em) && !broken(r)) { if (em !== r.email) setEmail.run(em, r.id); continue; }
+      const baseName = String(r.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '')
+        || (r.role === 'admin' ? 'admin' : 'user');
       em = validEmail(String(r.username || '').trim().toLowerCase()) ? String(r.username).trim().toLowerCase() : baseName + '@alzahraa.local';
       let n = 2; const root = em;
       while (taken.has(em)) em = root.replace('@', '+' + (n++) + '@');
@@ -151,6 +155,8 @@ function initHospital(app, io, db) {
     thread: db.prepare(`SELECT id, from_id, to_id, body, file_name, file_type, file_size, (file_data<>'') AS has_file, created_at, read_at FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at DESC LIMIT 300`),
     markRead: db.prepare('UPDATE h_messages SET read_at=? WHERE to_id=? AND from_id=? AND read_at IS NULL'),
     unread: db.prepare('SELECT from_id, COUNT(*) AS n FROM h_messages WHERE to_id=? AND read_at IS NULL GROUP BY from_id'),
+    lastMessages: db.prepare(`SELECT from_id, to_id, body, file_name, file_type, created_at FROM h_messages
+      WHERE from_id=? OR to_id=? ORDER BY created_at DESC LIMIT 400`),
     insertAnnouncement: db.prepare('INSERT INTO h_announcements (id, from_id, from_name, title, body, created_at) VALUES (?,?,?,?,?,?)'),
     recentAnnouncements: db.prepare('SELECT * FROM h_announcements ORDER BY created_at DESC LIMIT 50'),
     countUploads: db.prepare('SELECT COUNT(*) AS n FROM h_uploads WHERE from_id=?'),
@@ -175,6 +181,11 @@ function initHospital(app, io, db) {
     console.log('🔐 سجّل الدخول بها فورًا وغيّرها — النظام يجبرك على تغييرها عند أول دخول.');
   }
   seedIfEmpty(db, q);
+  /* إيميل دخول الأدمن يظهر في كونسول السيرفر عند كل تشغيل حتى لا يضيع */
+  try {
+    for (const a of db.prepare("SELECT email FROM h_users WHERE role='admin' AND active=1 AND status='approved' ORDER BY created_at").all())
+      console.log('🔐 إيميل دخول الأدمن: ' + a.email + ' (بنفس كلمة مروره الحالية)');
+  } catch {}
 
   const pub = u => u && ({ id: u.id, email: u.email || '', name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, status: u.status || 'approved', mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
   const pubProfile = u => { const p = pub(u); if (p) { delete p.status; delete p.mustChange; delete p.email; } return p; }; /* الإيميل لصاحبه والأدمن فقط */
@@ -196,12 +207,19 @@ function initHospital(app, io, db) {
     if (role === 'pharmacist') { delete it.address; delete it.phone; delete it.chronic; }
     return it;
   };
+  /* الصيدلي يرى فواتير/دفعات الصيدلية المرتبطة فقط، لا كل مالية المستشفى */
+  const visibleTo = (role, col, item) => {
+    if (role !== 'pharmacist' || !item) return true;
+    if (col === 'invoices') return item.source === 'pharmacy' || String(item.service || '').startsWith('صيدلية:');
+    if (col === 'payments') return item.source === 'pharmacy';
+    return true;
+  };
   function state(role) {
     const out = {};
     for (const c of COLLECTIONS) out[c] = [];
     for (const r of q.allEntities.all()) {
       if (role && !canRead(role, r.collection)) continue;
-      try { out[r.collection].push(sanitize(role, r.collection, JSON.parse(r.data))); } catch {}
+      try { const d = JSON.parse(r.data); if (visibleTo(role, r.collection, d)) out[r.collection].push(sanitize(role, r.collection, d)); } catch {}
     }
     return out;
   }
@@ -224,7 +242,7 @@ function initHospital(app, io, db) {
   const broadcast = (event, payload) => ns.emit(event, payload);
   /* بث تغيير قسم لمن يملك قراءته فقط — لا تسريب سريري/مالي عبر السوكت */
   const broadcastChanged = (col, payload) => {
-    for (const sk of ns.sockets.values()) if (sk.hUser && canRead(sk.hUser.role, col)) sk.emit('h:changed', { ...payload, item: sanitize(sk.hUser.role, col, payload.item) });
+    for (const sk of ns.sockets.values()) if (sk.hUser && canRead(sk.hUser.role, col) && visibleTo(sk.hUser.role, col, payload.item)) sk.emit('h:changed', { ...payload, item: sanitize(sk.hUser.role, col, payload.item) });
   };
   const broadcastTo = (userId, event, payload) => ns.to('user:' + userId).emit(event, payload);
   const kickUser = userId => { try { ns.in('user:' + userId).disconnectSockets(true); } catch {} };
@@ -313,7 +331,7 @@ function initHospital(app, io, db) {
       if (op.action === 'upsert') {
         item = op.item;
         if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id)) { db.exec('ROLLBACK'); return { ok: false, error: 'معرّف عنصر غير صالح' }; }
-        for (const k of ['amount','qty','price','discount','age','low']) if (item[k] !== undefined && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'قيمة رقمية غير صالحة: ' + k }; }
+        for (const k of ['amount','qty','price','discount','age','low','unitPrice','total','paid']) if (item[k] !== undefined && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'قيمة رقمية غير صالحة: ' + k }; }
         if (item.age !== undefined && Number(item.age) > 150) { db.exec('ROLLBACK'); return { ok: false, error: 'العمر غير منطقي' }; }
         if (JSON.stringify(item).length > 512 * 1024) { db.exec('ROLLBACK'); return { ok: false, error: 'بيانات العنصر كبيرة جدًا — الملفات تُرسل من قسم المراسلة' }; }
         if (col === 'invoices' && Number(item.discount || 0) > Number(item.amount || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'الخصم لا يمكن أن يتجاوز مبلغ الفاتورة' }; }
@@ -413,7 +431,93 @@ function initHospital(app, io, db) {
           }
         }
 
+        /* ترابط الصيدلية: بيع للمريض ينقص العداد، وشراء للمخزون يزيده،
+           وتعديل/إلغاء العملية يعكس أثرها — كلها في معاملة واحدة لحظية */
+        let pharmMeds = null;
+        if (col === 'pharmacyTxns') {
+          if (!['بيع للمريض','شراء للمخزون'].includes(item.type)) { db.exec('ROLLBACK'); return { ok: false, error: 'نوع عملية الصيدلية غير صالح: بيع للمريض أو شراء للمخزون' }; }
+          item.status = item.status || 'مكتملة';
+          if (!['مكتملة','ملغاة'].includes(item.status)) { db.exec('ROLLBACK'); return { ok: false, error: 'حالة عملية الصيدلية غير صالحة' }; }
+          item.qty = Math.floor(Number(item.qty) || 0);
+          if (item.qty <= 0) { db.exec('ROLLBACK'); return { ok: false, error: 'الكمية يجب أن تكون أكبر من صفر' }; }
+          item.unitPrice = Number(item.unitPrice || 0);
+          item.discount = Number(item.discount || 0);
+          item.paid = Number(item.paid || 0);
+          item.total = Math.round(item.qty * item.unitPrice * 100) / 100;
+          if (item.discount > item.total) { db.exec('ROLLBACK'); return { ok: false, error: 'الخصم لا يمكن أن يتجاوز إجمالي العملية' }; }
+          if (item.paid > item.total - item.discount) { db.exec('ROLLBACK'); return { ok: false, error: 'المدفوع يتجاوز المستحق بعد الخصم' }; }
+          item.remaining = Math.max(0, item.total - item.discount - item.paid);
+          item.date = item.date || now.slice(0,10);
+          if (item.type === 'بيع للمريض' && !String(item.patientName || '').trim()) item.patientName = 'عميل صيدلية';
+          if (item.type === 'شراء للمخزون' && !String(item.supplier || '').trim()) { db.exec('ROLLBACK'); return { ok: false, error: 'أدخل اسم المورد في عملية الشراء للمخزون' }; }
+          if (!String(item.medicine || '').trim()) { db.exec('ROLLBACK'); return { ok: false, error: 'اختر الدواء أولًا' }; }
+          pharmMeds = new Map();
+          const getMed = name => {
+            const key = String(name || '').trim().toLowerCase();
+            if (!pharmMeds.has(key)) pharmMeds.set(key, findByName('medicines', name));
+            return pharmMeds.get(key);
+          };
+          /* عكس أثر العملية السابقة عند التعديل/الإلغاء */
+          if (prev && prev.status === 'مكتملة') {
+            const pm = getMed(prev.medicine);
+            if (pm) {
+              pm.qty = Number(pm.qty || 0) + (prev.type === 'بيع للمريض' ? Number(prev.qty || 0) : -Number(prev.qty || 0));
+              if (pm.qty < 0) { db.exec('ROLLBACK'); return { ok: false, error: 'لا يمكن تعديل/إلغاء شراء صُرف أو بيع من مخزونه — العداد سيصبح سالبًا' }; }
+            }
+          }
+          if (item.status === 'مكتملة') {
+            let med = getMed(item.medicine);
+            if (!med && item.type === 'شراء للمخزون') {
+              med = { id: 'med-' + item.id.slice(0, 40), name: String(item.medicine).trim(), qty: 0,
+                price: Number(item.salePrice || item.unitPrice || 0), unit: item.unit || 'علبة',
+                expiry: item.expiry || '', low: Number(item.low || 0) };
+              pharmMeds.set(String(item.medicine).trim().toLowerCase(), med);
+            }
+            if (!med) { db.exec('ROLLBACK'); return { ok: false, error: 'الدواء غير موجود في مخزون الصيدلية: ' + item.medicine }; }
+            if (item.type === 'بيع للمريض') {
+              if (med.expiry && med.expiry < now.slice(0,10)) { db.exec('ROLLBACK'); return { ok: false, error: `الدواء ${med.name} منتهي الصلاحية (${med.expiry}) — لا يُباع` }; }
+              if (Number(med.qty || 0) < item.qty) { db.exec('ROLLBACK'); return { ok: false, error: `مخزون ${med.name} لا يكفي: المتاح ${Number(med.qty || 0)} والمطلوب ${item.qty}` }; }
+              med.qty = Number(med.qty || 0) - item.qty;
+            } else {
+              med.qty = Number(med.qty || 0) + item.qty;
+              if (item.expiry) med.expiry = item.expiry;
+              if (Number(item.salePrice || 0) > 0) med.price = Number(item.salePrice);
+              if (item.unit) med.unit = item.unit;
+            }
+            item.stockAfter = Number(med.qty || 0);
+          }
+          if (item.type === 'بيع للمريض') item.invoiceId = (prev && prev.invoiceId) || item.invoiceId || ('inv-' + item.id.slice(0, 40));
+        }
+
         item = saveEntity(col, item, now, user);
+        if (pharmMeds) for (const med of pharmMeds.values()) if (med) linked.push(['medicines', saveEntity('medicines', med, now, user)]);
+
+        /* فاتورة ودفعة مرتبطتان ببيع الصيدلية: تُنشآن وتُحدَّثان مع العملية نفسها */
+        if (col === 'pharmacyTxns' && item.type === 'بيع للمريض') {
+          const invId = item.invoiceId;
+          const payId = 'pay-' + item.id.slice(0, 40);
+          if (item.status === 'مكتملة') {
+            const due = Math.max(0, item.total - item.discount);
+            const inv = saveEntity('invoices', { id: invId, patientName: item.patientName,
+              service: `صيدلية: ${item.medicine} × ${item.qty}`, amount: item.total, discount: item.discount,
+              paid: item.paid, remaining: Math.max(0, due - item.paid),
+              status: item.paid > 0 && item.paid >= due ? 'مدفوعة' : item.paid > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة',
+              date: item.date, source: 'pharmacy', txnId: item.id }, now, user);
+            linked.push(['invoices', inv]);
+            if (item.paid > 0) {
+              const pay = saveEntity('payments', { id: payId, patientName: item.patientName, invoiceId: invId,
+                amount: item.paid, method: item.method || 'نقدًا', receipt: 'PH-' + item.id.slice(0, 8),
+                date: item.date, source: 'pharmacy', txnId: item.id }, now, user);
+              linked.push(['payments', pay]);
+            } else if (prevOf('payments', payId)) {
+              q.deleteEntity.run(now, 'payments', payId);
+              linked.push(['payments', { id: payId }, 'delete']);
+            }
+          } else {
+            if (prevOf('payments', payId)) { q.deleteEntity.run(now, 'payments', payId); linked.push(['payments', { id: payId }, 'delete']); }
+            if (prevOf('invoices', invId)) { q.deleteEntity.run(now, 'invoices', invId); linked.push(['invoices', { id: invId }, 'delete']); }
+          }
+        }
 
         /* ترابط: الدفع يحدّث حالة الفاتورة المرتبطة، وتعديله يعيد حساب القديمة والجديدة، والزائد يُرفض */
         if (col === 'payments' || col === 'invoices') {
@@ -443,6 +547,11 @@ function initHospital(app, io, db) {
         const referenced = (c2, pred) => { for (const r of q.entityByName.all(c2)) { try { if (pred(JSON.parse(r.data))) return true; } catch {} } return false; };
         if (col === 'invoices' && referenced('payments', d => String(d.invoiceId || '').trim() === op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'فاتورة عليها دفعات — احذف الدفعات أولًا' }; }
         if (col === 'medicines' && referenced('prescriptions', d => d.medicine === victim.name && d.status === 'تم الصرف')) { db.exec('ROLLBACK'); return { ok: false, error: 'دواء عليه وصفات مصروفة — لا يُحذف' }; }
+        if (col === 'medicines' && referenced('pharmacyTxns', d => d.medicine === victim.name && d.status === 'مكتملة')) { db.exec('ROLLBACK'); return { ok: false, error: 'دواء عليه عمليات بيع/شراء مكتملة — لا يُحذف حفاظًا على سجل الصيدلية' }; }
+        if (col === 'pharmacyTxns' && victim.status === 'مكتملة' && victim.type === 'شراء للمخزون') {
+          const med0 = findByName('medicines', victim.medicine);
+          if (med0 && Number(med0.qty || 0) < Number(victim.qty || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'لا يمكن حذف شراء صُرف أو بيع من مخزونه — العداد سيصبح سالبًا' }; }
+        }
         if (col === 'beds' && victim.status === 'مشغول') { db.exec('ROLLBACK'); return { ok: false, error: 'سرير مشغول — أخرج المريض أولًا' }; }
         if (col === 'patients' && ['visits','admissions','prescriptions','appointments','emergencies'].some(c2 => referenced(c2, d => d.patientName === victim.name))) { db.exec('ROLLBACK'); return { ok: false, error: 'مريض له سجلات مرتبطة — لا يُحذف حفاظًا على ملفه' }; }
         q.deleteEntity.run(now, col, op.itemId);
@@ -451,6 +560,16 @@ function initHospital(app, io, db) {
         if (col === 'prescriptions' && victim.status === 'تم الصرف') {
           const med = findByName('medicines', victim.medicine);
           if (med) { med.qty = Number(med.qty || 0) + Math.max(1, Math.floor(Number(victim.qty) || 1)); linked.push(['medicines', saveEntity('medicines', med, now, user)]); }
+        }
+        if (col === 'pharmacyTxns' && victim.status === 'مكتملة') {
+          const med = findByName('medicines', victim.medicine);
+          if (med) { med.qty = Number(med.qty || 0) + (victim.type === 'بيع للمريض' ? Number(victim.qty || 0) : -Number(victim.qty || 0));
+            linked.push(['medicines', saveEntity('medicines', med, now, user)]); }
+          if (victim.type === 'بيع للمريض') {
+            const payId = 'pay-' + victim.id.slice(0, 40);
+            if (prevOf('payments', payId)) { q.deleteEntity.run(now, 'payments', payId); linked.push(['payments', { id: payId }, 'delete']); }
+            if (victim.invoiceId && prevOf('invoices', victim.invoiceId)) { q.deleteEntity.run(now, 'invoices', victim.invoiceId); linked.push(['invoices', { id: victim.invoiceId }, 'delete']); }
+          }
         }
         if (col === 'admissions' && victim.status === 'منوم') {
           const bed = findByName('beds', victim.bed);
@@ -480,6 +599,25 @@ function initHospital(app, io, db) {
           if (!med || Number(med.qty || 0) < need) { db.exec('ROLLBACK'); return { ok: false, error: 'المخزون لا يكفي لاسترجاع وصفة مصروفة' }; }
           med.qty = Number(med.qty || 0) - need; linked.push(['medicines', saveEntity('medicines', med, now, user)]);
         }
+        if (col === 'pharmacyTxns' && item.status === 'مكتملة') {
+          const med = findByName('medicines', item.medicine);
+          if (!med) { db.exec('ROLLBACK'); return { ok: false, error: 'الدواء لم يعد موجودًا في المخزون' }; }
+          if (item.type === 'بيع للمريض' && Number(med.qty || 0) < Number(item.qty || 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'المخزون لا يكفي لاسترجاع عملية البيع' }; }
+          med.qty = Number(med.qty || 0) + (item.type === 'بيع للمريض' ? -Number(item.qty || 0) : Number(item.qty || 0));
+          linked.push(['medicines', saveEntity('medicines', med, now, user)]);
+          if (item.type === 'بيع للمريض' && item.invoiceId) {
+            const due = Math.max(0, Number(item.total || 0) - Number(item.discount || 0));
+            linked.push(['invoices', saveEntity('invoices', { id: item.invoiceId, patientName: item.patientName,
+              service: `صيدلية: ${item.medicine} × ${item.qty}`, amount: Number(item.total || 0), discount: Number(item.discount || 0),
+              paid: Number(item.paid || 0), remaining: Math.max(0, due - Number(item.paid || 0)),
+              status: Number(item.paid || 0) > 0 && Number(item.paid || 0) >= due ? 'مدفوعة' : Number(item.paid || 0) > 0 ? 'مدفوعة جزئيًا' : 'غير مدفوعة',
+              date: item.date, source: 'pharmacy', txnId: item.id }, now, user)]);
+            if (Number(item.paid || 0) > 0) linked.push(['payments', saveEntity('payments',
+              { id: 'pay-' + item.id.slice(0, 40), patientName: item.patientName, invoiceId: item.invoiceId,
+                amount: Number(item.paid || 0), method: item.method || 'نقدًا', receipt: 'PH-' + item.id.slice(0, 8),
+                date: item.date, source: 'pharmacy', txnId: item.id }, now, user)]);
+          }
+        }
         if (col === 'admissions' && item.status === 'منوم' && item.bed) {
           const bed = findByName('beds', item.bed);
           if (!bed || (bed.status === 'مشغول' && bed.patientName !== item.patientName)) { db.exec('ROLLBACK'); return { ok: false, error: 'السرير لم يعد شاغرًا لاسترجاع التنويم' }; }
@@ -500,8 +638,8 @@ function initHospital(app, io, db) {
       db.exec('COMMIT');
       audit(user, `${col}.${op.action}`, item.name || item.title || item.patientName || item.id);
       broadcastChanged(col, { collection: col, action: op.action === 'restore' ? 'upsert' : op.action, item, by: user.name, at: now });
-      for (const [c2, it2] of linked) broadcastChanged(c2, { collection: c2, action: 'upsert', item: it2, by: user.name, at: now });
-      return { ok: true, item, linked: linked.map(([c2, it2]) => ({ collection: c2, item: it2 })) };
+      for (const [c2, it2, act2] of linked) broadcastChanged(c2, { collection: c2, action: act2 || 'upsert', item: it2, by: user.name, at: now });
+      return { ok: true, item, linked: linked.map(([c2, it2, act2]) => ({ collection: c2, item: it2, action: act2 || 'upsert' })) };
     } catch (e) { try { db.exec('ROLLBACK'); } catch {} return { ok: false, error: 'خطأ في السيرفر' }; }
   }
 
@@ -801,10 +939,16 @@ function initHospital(app, io, db) {
   app.get(base + '/messages/users', needAuth, (req, res) => {
     const unread = {};
     for (const r of q.unread.all(req.hUser.id)) unread[r.from_id] = r.n;
+    const lastMsg = {};
+    for (const r of q.lastMessages.all(req.hUser.id, req.hUser.id)) {
+      const otherId = r.from_id === req.hUser.id ? r.to_id : r.from_id;
+      if (!lastMsg[otherId]) lastMsg[otherId] = { body: r.body || '', fileName: r.file_name || '',
+        fileType: r.file_type || '', createdAt: r.created_at, mine: r.from_id === req.hUser.id };
+    }
     res.json({ ok: true, users: q.messageUsers.all()
       .filter(u => u.id !== req.hUser.id)
       .map(u => ({ id: u.id, name: u.name, role: u.role,
-        roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0 })) });
+        roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0, lastMsg: lastMsg[u.id] || null })) });
   });
   app.get(base + '/messages', needAuth, (req, res) => {
     const withId = String(req.query.with || '');
@@ -983,6 +1127,29 @@ function initHospital(app, io, db) {
   ns.on('connection', (socket) => {
     socket.join('user:' + socket.hUser.id);
     socket.emit('h:state', state(socket.hUser.role));
+    /* مكالمات صوتية WebRTC عبر الشبكة المحلية: السيرفر يمرر الإشارة فقط، والصوت يمشي مباشرة بين الجهازين دون شريحة ودون إنترنت */
+    const relayCall = (event) => (payload, ack) => {
+      const done = (v) => { if (typeof ack === 'function') ack(v); };
+      if (!authUser(socket.hToken)) return done({ ok: false, error: 'انتهت الجلسة' });
+      const to = payload && String(payload.to || '');
+      const target = to && q.userById.get(to);
+      if (!target || target.id === socket.hUser.id || !target.active || target.status !== 'approved')
+        return done({ ok: false, error: 'المستخدم غير متاح للمكالمة' });
+      const room = ns.adapter.rooms.get('user:' + to);
+      if (!room || room.size === 0) return done({ ok: false, offline: true, error: 'المستخدم غير متصل الآن' });
+      const clean = { from: socket.hUser.id, fromName: socket.hUser.name };
+      if (payload.sdp && typeof payload.sdp === 'object' && String(payload.sdp.sdp || '').length < 30000)
+        clean.sdp = { type: String(payload.sdp.type || ''), sdp: String(payload.sdp.sdp || '') };
+      if (payload.candidate && typeof payload.candidate === 'object' && JSON.stringify(payload.candidate).length < 4000)
+        clean.candidate = payload.candidate;
+      if (payload.reason) clean.reason = String(payload.reason).slice(0, 60);
+      broadcastTo(to, event, clean);
+      done({ ok: true });
+    };
+    socket.on('h:call-offer', relayCall('h:call-offer'));
+    socket.on('h:call-answer', relayCall('h:call-answer'));
+    socket.on('h:call-ice', relayCall('h:call-ice'));
+    socket.on('h:call-end', relayCall('h:call-end'));
     socket.on('h:op', (op, ack) => {
       if (!authUser(socket.hToken)) { if (typeof ack === 'function') ack({ ok: false, error: 'انتهت الجلسة — سجّل الدخول من جديد' }); socket.disconnect(true); return; }
       const r = applyOp(socket.hUser, op);
