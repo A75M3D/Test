@@ -118,6 +118,14 @@ table{min-width:620px}.topbar h2{font-size:23px}}
 .profile-chip{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:999px;padding:5px 14px 5px 5px;box-shadow:var(--shadow)}
 [dir=ltr] .profile-chip{padding:5px 5px 5px 14px}
 .profile-chip b{display:block;font-size:14px;line-height:1.25}.profile-chip small{color:var(--muted);font-weight:800}
+.contact-btns{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.contact-btns a{display:inline-flex;align-items:center;gap:4px;padding:6px 11px;border-radius:999px;background:linear-gradient(145deg,#1256c4,#0b3d91);color:#fff!important;text-decoration:none;font-weight:900;font-size:12.5px;box-shadow:0 6px 14px rgba(11,61,145,.28)}
+.contact-btns a:active{transform:scale(.96)}
+.user-meta{color:var(--muted);font-weight:800;font-size:12.5px;line-height:1.55}
+.profile-hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.profile-hero .avatar{width:112px;height:112px;font-size:42px;border-width:4px}
+.profile-hero h3{margin:0;font-size:27px;color:#082a66}
+.msg-user{align-items:flex-start!important;text-align:start}
 .welcome{display:flex;gap:16px;align-items:center;background:linear-gradient(135deg,rgba(8,42,102,.94),rgba(18,86,196,.88));color:#fff;border-radius:22px;padding:18px 20px;margin-bottom:18px;box-shadow:var(--shadow);animation:riseIn .55s ease both}
 .welcome .wlogo{width:70px;height:70px;border-radius:20px;overflow:hidden;flex:none;display:grid;place-items:center;background:linear-gradient(145deg,#fff,#bfdbfe);color:#0b3d91;font-size:34px;font-weight:950;border:2px solid rgba(255,255,255,.7)}
 .welcome h3{margin:0;font-size:22px}.welcome p{margin:4px 0 0;color:#dbeafe;font-weight:750}
@@ -218,9 +226,10 @@ th{position:sticky;top:0;background:rgba(255,255,255,.96);z-index:2}
     <div class="brand"><div class="brand-avatar" data-brand-logo>✚</div><div><b>مستشفى الزهراء</b><small>نظام الإدارة المتكامل</small></div><button class="side-close" id="sideClose" title="إغلاق الشريط الجانبي" aria-label="إغلاق الشريط الجانبي">✕</button></div>
     <nav id="nav"></nav>
     <div class="userbox">
-      <div class="who-row"><div class="avatar" id="sideAvatar">✚</div><div><div class="who" id="whoName"></div><div class="role" id="whoRole"></div></div></div>
+      <div class="who-row"><div class="avatar" id="sideAvatar">✚</div><div><div class="who" id="whoName"></div><div class="role" id="whoRole"></div><div class="user-meta" id="whoMeta"></div><div id="whoContact"></div></div></div>
       <button class="btn btn-light btn-sm" id="langBtn">English</button><button class="btn btn-light btn-sm" id="soundBtn">🔔 الصوت: يعمل</button>
       <button class="btn btn-light btn-sm" id="photoBtn" style="display:none">🖼️ صورة بروفايل المستشفى</button>
+      <button class="btn btn-gold btn-sm" id="profileBtn">👤 بروفايلي</button>
       <button class="btn btn-light btn-sm" id="passBtn">تغيير كلمة المرور</button>
       <a class="btn btn-light btn-sm" href="./" style="text-align:center;text-decoration:none">🛒 مول المدينة</a>
       <button class="btn btn-gold btn-sm" id="logoutBtn">تسجيل الخروج</button>
@@ -280,14 +289,14 @@ const MODULES={
  admissions:{icon:'🏨',title:'التنويم',sub:'إدخال وخروج المرضى المنومين',fields:[F('patientName','اسم المريض'),F('doctor','الطبيب'),F('department','القسم'),F('bed','السرير'),F('admitDate','تاريخ الدخول','date'),F('dischargeDate','تاريخ الخروج','date'),F('status','الحالة','select',['منوم','خرج','محول'])],cols:['patientName','doctor','department','bed','admitDate','status']},
  emergencies:{icon:'🚑',title:'الطوارئ',sub:'حالات الطوارئ والفرز',fields:[F('patientName','اسم المريض'),F('complaint','الشكوى'),F('triage','الفرز','select',['أحمر — حرج','أصفر — عاجل','أخضر — مستقر']),F('doctor','الطبيب'),F('status','الحالة','select',['في الطوارئ','منوم','خرج','محول']),F('date','التاريخ','date')],cols:['patientName','complaint','triage','doctor','status']},
 };
-const NAV=[['dashboard','📊','لوحة القيادة'],['devices','📱','ربط الأجهزة'],['messages','💬','المراسلة'],...Object.entries(MODULES).map(([k,m])=>[k,m.icon,m.title]),['reports','📈','التقارير'],['users','👥','المستخدمون والصلاحيات']];
+const NAV=[['dashboard','📊','لوحة القيادة'],['profile','👤','بروفايلي'],['devices','📱','ربط الأجهزة'],['messages','💬','المراسلة'],...Object.entries(MODULES).map(([k,m])=>[k,m.icon,m.title]),['reports','📈','التقارير'],['users','👥','المستخدمون والصلاحيات']];
 const fieldLabel=(col,k)=>{const f=(MODULES[col].fields||[]).find(x=>x.k===k);return f?f.label:k;};
 const canWrite=col=>me&&(me.role==='admin'||writeCols.includes(col));
 
 
 /* عربي / English مع تبديل الاتجاه */
 let lang=localStorage.getItem('zahraa_lang')||'ar';
-const EN={dashboard:'Dashboard',devices:'Connect Devices',messages:'Messages',reports:'Reports',users:'Users & Permissions',
+const EN={dashboard:'Dashboard',profile:'My Profile',devices:'Connect Devices',messages:'Messages',reports:'Reports',users:'Users & Permissions',
 patients:'Patients',appointments:'Appointments',doctors:'Doctors',departments:'Departments',visits:'Visits & Examination',
 prescriptions:'Prescriptions',medicines:'Pharmacy & Stock',labOrders:'Laboratory',radiologyOrders:'Radiology',
 invoices:'Invoices',payments:'Payments',rooms:'Rooms',beds:'Beds',admissions:'Admissions',emergencies:'Emergency'};
@@ -347,6 +356,16 @@ function setConn(txt,cls){const c=$('#conn');c.textContent=txt;c.className='conn
 /* صورة البروفايل: تظهر في كل الأقسام وكل التطبيق */
 const initials=n=>String(n||'✚').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('')||'✚';
 function avatarInner(avatar,name){return avatar?`<img src="${esc(avatar)}" alt="${esc(name||'')}">`:esc(initials(name));}
+const phoneDigits=v=>String(v||'').replace(/[^0-9]/g,'');
+const waLink=v=>{let d=phoneDigits(v);if(d.startsWith('00'))d=d.slice(2);if(d.startsWith('0'))d='249'+d.slice(1);return d?'https://wa.me/'+d:'';};
+const telLink=v=>{const d=String(v||'').replace(/[^+0-9]/g,'');return d?'tel:'+d:'';};
+function contactBtns(u,compact){
+ if(!u)return '';
+ const wa=u.whatsapp?`<a href="${esc(waLink(u.whatsapp))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">💬 ${compact?'واتساب':L('واتساب','WhatsApp')} <span dir="ltr">${esc(u.whatsapp)}</span></a>`:'';
+ const call=u.callPhone?`<a href="${esc(telLink(u.callPhone))}" onclick="event.stopPropagation()">📞 ${compact?L('اتصال','Call'):L('اتصال','Call')} <span dir="ltr">${esc(u.callPhone)}</span></a>`:'';
+ return (wa||call)?`<span class="contact-btns">${wa}${call}</span>`:'';
+}
+const userMeta=u=>[u&&u.specialty,u&&u.roleLabel||(u&&ROLES[u.role])].filter(Boolean).join(' • ');
 function applyBranding(){
  $$('[data-brand-logo]').forEach(el=>{el.innerHTML=branding.avatar?`<img src="${esc(branding.avatar)}" alt="مستشفى الزهراء">`:'✚';});
  if(branding.avatar)localStorage.setItem('zahraa_brand_avatar',branding.avatar);else localStorage.removeItem('zahraa_brand_avatar');
@@ -360,7 +379,12 @@ function applyMeAvatar(){
  $('#sideAvatar').innerHTML=avatarInner(me.avatar,me.name);
  $('#topAvatar').innerHTML=avatarInner(me.avatar,me.name);
  $('#topName').textContent=me.name;
- $('#topRole').textContent=me.roleLabel||ROLES[me.role];
+ $('#topRole').textContent=userMeta(me);
+ $('#whoName').textContent=me.name;
+ $('#whoRole').textContent=(me.roleLabel||ROLES[me.role])+' • '+me.username;
+ const wm=$('#whoMeta');if(wm)wm.textContent=me.specialty||'';
+ const wc=$('#whoContact');if(wc)wc.innerHTML=contactBtns(me,true);
+ const pb=$('#profileBtn');if(pb)pb.textContent='👤 '+L('بروفايلي','My Profile');
  const w=$('#welcomeAvatar');if(w)w.innerHTML=avatarInner(me.avatar,me.name);
  const wl=$('#welcomeLogo');if(wl)wl.innerHTML=branding.avatar?`<img src="${esc(branding.avatar)}" alt="">`:'✚';
 }
@@ -412,7 +436,7 @@ $('#loginForm').addEventListener('submit',async e=>{
  }catch(err){
   if(err instanceof TypeError||err.status===404||err.status===405){ /* لا سيرفر (GitHub Pages): وضع محلي */
    localDB.seed();const hp=await sha(password);const u=localDB.users.find(x=>x.username===username&&(x.password===hp||x.password===password)&&x.active);
-   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);localMode=true;state=localDB.data;await loginSuccess();await enterApp();}
+   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',mustChange:!!u.mustChange};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);localMode=true;state=localDB.data;await loginSuccess();await enterApp();}
    else showLoginErr('اسم المستخدم أو كلمة المرور غير صحيحة');
   }else showLoginErr(err.message);
  }finally{btn.disabled=false;btn.textContent=L('تسجيل الدخول','Sign in');}
@@ -458,9 +482,12 @@ function connectSocket(){
  });
  socket.on('h:branding',b=>{branding={avatar:(b&&b.avatar)||''};applyBranding();applyMeAvatar();
   if(!b||b.by!==me.name)toast('🖼️ حُدّثت صورة بروفايل المستشفى');});
- socket.on('h:profile',p=>{if(p&&me&&p.userId===me.id){me.avatar=p.avatar||'';if(p.name)me.name=p.name;applyMeAvatar();
-   $('#whoName').textContent=me.name;toast('🖼️ حُدّثت صورة بروفايلك');}
-  if(page==='users')renderUsers();});
+ socket.on('h:profile',p=>{
+  if(p&&me&&p.userId===me.id){Object.assign(me,{avatar:p.avatar||'',name:p.name||me.name,specialty:p.specialty||'',whatsapp:p.whatsapp||'',callPhone:p.callPhone||''});applyMeAvatar();toast('👤 '+L('حُدّث بروفايلك','Your profile was updated'));}
+  else if(p)toast('👤 '+L('حُدّث بروفايل','Profile updated:')+' '+(p.name||''));
+  refreshChatUsers(false);
+  if(page==='users')renderUsers();else if(page==='messages')renderMessages(true);else if(page==='profile'||page==='dashboard')render();
+ });
 }
 function applyLocal(col,action,item){
  if(action==='delete')state[col]=state[col].filter(x=>x.id!==item.id);
@@ -519,10 +546,10 @@ function buildNav(){
 }
 function render(){
  const c=$('#content');c.classList.remove('page-in');void c.offsetWidth;c.classList.add('page-in');
- const titles={dashboard:['لوحة القيادة','نظرة شاملة على مستشفى الزهراء اليوم'],devices:[L('📱 ربط الأجهزة','📱 Connect Devices'),L('ادعُ باقي الأجهزة بمسح QR أو نسخ رابط الانضمام','Invite other devices by scanning the QR or copying the join link')],messages:[L('💬 المراسلة','💬 Messages'),L('راسل أي شخص مسجل في النظام وأرسل كل أنواع الملفات','Message any registered user and send every file type')],reports:['التقارير','مؤشرات التشغيل والمالية'],users:['المستخدمون والصلاحيات','الأدمن يضيف المستخدمين ويدير أدوارهم']};
+ const titles={dashboard:['لوحة القيادة','نظرة شاملة على مستشفى الزهراء اليوم'],profile:[L('👤 بروفايلي','👤 My Profile'),L('صورتك واسمك وتخصصك وأرقامك تظهر في كل التطبيق','Your photo, name, specialty and numbers appear across the app')],devices:[L('📱 ربط الأجهزة','📱 Connect Devices'),L('ادعُ باقي الأجهزة بمسح QR أو نسخ رابط الانضمام','Invite other devices by scanning the QR or copying the join link')],messages:[L('💬 المراسلة','💬 Messages'),L('راسل أي شخص مسجل في النظام وأرسل كل أنواع الملفات','Message any registered user and send every file type')],reports:['التقارير','مؤشرات التشغيل والمالية'],users:['المستخدمون والصلاحيات','الأدمن يضيف المستخدمين ويدير أدوارهم']};
  if(MODULES[page]){$('#pageTitle').textContent=MODULES[page].icon+' '+mTitle(page);$('#pageSub').textContent=MODULES[page].sub;renderModule(page);}
  else{$('#pageTitle').textContent=titles[page][0];$('#pageSub').textContent=titles[page][1];
-  if(page==='dashboard')renderDashboard();else if(page==='devices')renderDevices();else if(page==='messages')renderMessages();else if(page==='reports')renderReports();else if(page==='users')renderUsers();}
+  if(page==='dashboard')renderDashboard();else if(page==='profile')renderProfile();else if(page==='devices')renderDevices();else if(page==='messages')renderMessages();else if(page==='reports')renderReports();else if(page==='users')renderUsers();}
 }
 const pill=v=>{const s=String(v??'');const cls=/اكتمل|مدفوعة$|شاغر|متاح|خرج|تم الصرف|مستقر/.test(s)?'g':/حرج|ملغ|ألغي|غير مدفوعة|مشغول/.test(s)?'r':/عاجل|جزئي|انتظار|جديد|قيد|محجوز|منوم|طوارئ|كشف/.test(s)?'a':'';return `<span class="pill ${cls}">${esc(s)}</span>`;};
 function statCards(){
@@ -546,7 +573,7 @@ function renderDashboard(){
  const emerg=state.emergencies.filter(e=>e.status==='في الطوارئ');
  $('#content').innerHTML=`<div class="welcome"><div class="wlogo" id="welcomeLogo">${branding.avatar?`<img src="${esc(branding.avatar)}" alt="">`:'✚'}</div>
  <div><h3>${L('أهلًا بك في مستشفى الزهراء','Welcome to Al-Zahraa Hospital')}، ${esc(me.name)}</h3>
- <p>${esc(me.roleLabel||ROLES[me.role])} • ${L('نظرة شاملة على المستشفى اليوم','A complete view of the hospital today')}</p></div>
+ <p>${esc(userMeta(me))} • ${L('نظرة شاملة على المستشفى اليوم','A complete view of the hospital today')}</p><div>${contactBtns(me)}</div></div>
  <button class="btn btn-gold btn-sm" onclick="page='devices';buildNav();render()" style="margin-inline-start:auto">📱 ${L('ربط الأجهزة','Connect devices')}</button><div class="avatar lg" id="welcomeAvatar" style="margin-inline-start:0">${avatarInner(me.avatar,me.name)}</div></div>`+statCards()+`
  <div class="panel"><h3>📅 مواعيد اليوم (${appts.length})</h3>${appts.length?tableHTML('appointments',appts,false):'<div class="empty"><b>لا مواعيد اليوم</b>أضف موعدًا من قسم المواعيد</div>'}</div>
  <div class="panel"><h3>🚑 الطوارئ الآن (${emerg.length})</h3>${emerg.length?tableHTML('emergencies',emerg,false):'<div class="empty"><b>لا حالات طوارئ نشطة</b>الحمد لله</div>'}</div>`;
@@ -700,9 +727,9 @@ async function renderUsers(){
  $('#content').innerHTML=`
  <div class="toolbar" style="grid-template-columns:1fr auto"><div style="color:var(--muted);font-weight:750">الأدمن يضيف مستخدمين ويدير أدوارهم وصلاحياتهم. كل دور يكتب في أقسامه فقط.</div>
  <button class="btn btn-gold" onclick="editUser()">+ إضافة مستخدم</button></div>
- <div class="panel"><div class="tblwrap"><table><thead><tr><th>الصورة</th><th>الاسم</th><th>اسم المستخدم</th><th>الدور</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>
- ${users.map(u=>`<tr><td><div class="avatar sm">${avatarInner(u.avatar,u.name)}</div></td><td><b>${esc(u.name)}</b></td><td dir="ltr" style="text-align:end">${esc(u.username)}</td><td>${pill(u.roleLabel||ROLES[u.role])}</td>
- <td>${u.active?pill('نشط'):pill('معطل')}</td>
+ <div class="panel"><div class="tblwrap"><table><thead><tr><th>الصورة</th><th>الاسم والتخصص</th><th>اسم المستخدم</th><th>الدور</th><th>التواصل</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>
+ ${users.map(u=>`<tr><td><div class="avatar sm">${avatarInner(u.avatar,u.name)}</div></td><td><b>${esc(u.name)}</b><div class="user-meta">${esc(u.specialty||'')}</div></td><td dir="ltr" style="text-align:end">${esc(u.username)}</td><td>${pill(u.roleLabel||ROLES[u.role])}</td>
+ <td>${contactBtns(u)||'<span class="user-meta">—</span>'}</td><td>${u.active?pill('نشط'):pill('معطل')}</td>
  <td style="white-space:nowrap"><button class="btn btn-light btn-sm" onclick='editUser(${JSON.stringify(u.id)})'>تعديل</button>
  ${u.id!==me.id?`<button class="btn btn-red btn-sm" onclick="delUser('${u.id}','${esc(u.username)}')">حذف</button>`:''}</td></tr>`).join('')}
  </tbody></table></div></div>
@@ -717,6 +744,9 @@ window.editUser=function(id){
  <form class="form" id="userForm">
   <label><span>الاسم الكامل</span><input class="field" name="name" required value="${esc(u.name||'')}"></label>
   <label><span>اسم المستخدم (إنجليزي)</span><input class="field" name="username" dir="ltr" required ${id?'disabled':''} value="${esc(u.username||'')}" placeholder="doctor1"></label>
+  <label><span>${L('التخصص','Specialty')}</span><input class="field" name="specialty" value="${esc(u.specialty||'')}" placeholder="${L('مثال: باطنية','e.g. Internal medicine')}"></label>
+  <label><span>${L('رقم واتساب','WhatsApp number')}</span><input class="field" name="whatsapp" dir="ltr" inputmode="tel" value="${esc(u.whatsapp||'')}" placeholder="+2499xxxxxxxx"></label>
+  <label><span>${L('رقم المكالمات','Call number')}</span><input class="field" name="callPhone" dir="ltr" inputmode="tel" value="${esc(u.callPhone||'')}" placeholder="+2499xxxxxxxx"></label>
   <label><span>الدور</span><select class="field" name="role">${Object.entries(ROLES).map(([r,l])=>`<option value="${r}" ${u.role===r?'selected':''}>${l}</option>`).join('')}</select></label>
   <label><span>${id?'كلمة مرور جديدة (اتركها فارغة للإبقاء)':'كلمة المرور'}</span><input class="field" name="password" type="password" ${id?'':'required'} placeholder="6 أحرف على الأقل"></label>
   <div class="wide photo-pick"><div class="avatar lg" id="userPhotoPrev">${avatarInner(u.avatar,u.name||'؟')}</div>
@@ -737,7 +767,7 @@ window.editUser=function(id){
  if(pr)pr.onclick=()=>{photoData='';photoChanged=true;$('#userPhotoPrev').innerHTML=avatarInner('',u.name||'؟');};
  $('#userForm').onsubmit=async e=>{
   e.preventDefault();const f=e.target.elements;
-  const payload={name:f.name.value,username:f.username.value,role:f.role.value,password:f.password.value};
+  const payload={name:f.name.value,username:f.username.value,role:f.role.value,password:f.password.value,specialty:f.specialty.value,whatsapp:f.whatsapp.value,callPhone:f.callPhone.value};
   if(photoChanged)payload.avatar=photoData;
   if(id)payload.active=f.active.value==='1';
   try{
@@ -745,9 +775,9 @@ window.editUser=function(id){
     if(id===me.id&&(payload.role!=='admin'||payload.active===false))throw new Error('لا تستطيع تعطيل حسابك أو إنزال صلاحيتك');
     if(!id&&!/^[a-z0-9_.-]{3,32}$/.test(payload.username.trim().toLowerCase()))throw new Error('اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل');
     if(payload.password&&payload.password.length<6)throw new Error('كلمة المرور 6 أحرف على الأقل');
-    if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active});if(photoChanged)x.avatar=photoData;if(x.id===me.id){me.avatar=x.avatar||'';me.name=x.name;applyMeAvatar();}if(payload.password)x.password=await sha(payload.password);}
+    if(id){const x=users.find(y=>y.id===id);Object.assign(x,{name:payload.name,role:payload.role,active:payload.active,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});if(photoChanged)x.avatar=photoData;if(x.id===me.id){Object.assign(me,{avatar:x.avatar||'',name:x.name,specialty:x.specialty,whatsapp:x.whatsapp,callPhone:x.callPhone});applyMeAvatar();}if(payload.password)x.password=await sha(payload.password);}
     else{if(users.some(y=>y.username===payload.username.toLowerCase()))throw new Error('اسم المستخدم موجود من قبل');
-     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,avatar:photoData});}
+     users.push({id:uid(),username:payload.username.toLowerCase(),name:payload.name,role:payload.role,password:await sha(payload.password),active:true,avatar:photoData,specialty:payload.specialty,whatsapp:payload.whatsapp,callPhone:payload.callPhone});}
     localDB.users=users;
    }else if(id)await api('/users/'+id,{method:'PUT',body:JSON.stringify(payload)});
    else await api('/users',{method:'POST',body:JSON.stringify(payload)});
@@ -763,6 +793,55 @@ window.delUser=async function(id,username){
   toast('🗑️ حُذف المستخدم');renderUsers();
  }catch(e){toast('⚠️ '+e.message,true);}
 };
+function renderProfile(){
+ $('#content').innerHTML=`
+ <div class="panel"><div class="profile-hero">
+  <div class="avatar" id="profPrev">${avatarInner(me.avatar,me.name)}</div>
+  <div style="flex:1;min-width:220px"><h3>${esc(me.name)}</h3>
+   <div class="user-meta" style="font-size:15px">${esc(userMeta(me))} • <span dir="ltr">@${esc(me.username)}</span></div>
+   <div style="margin-top:9px">${contactBtns(me)||`<span class="user-meta">${L('أضف رقم واتساب ورقم مكالمات لتظهر أزرار التواصل هنا وفي المراسلة.','Add WhatsApp and call numbers to show contact buttons here and in Messages.')}</span>`}</div>
+  </div></div></div>
+ <div class="panel"><h3>👤 ${L('بيانات بروفايلي','My profile details')}</h3>
+  <form class="form" id="profileForm">
+   <label><span>${L('الاسم الكامل','Full name')}</span><input class="field" name="name" required value="${esc(me.name)}"></label>
+   <label><span>${L('التخصص','Specialty')}</span><input class="field" name="specialty" value="${esc(me.specialty||'')}" placeholder="${L('مثال: باطنية / تمريض طوارئ','e.g. Internal medicine / ER nursing')}"></label>
+   <label><span>${L('رقم واتساب','WhatsApp number')}</span><input class="field" name="whatsapp" dir="ltr" inputmode="tel" value="${esc(me.whatsapp||'')}" placeholder="+2499xxxxxxxx"></label>
+   <label><span>${L('رقم المكالمات','Call number')}</span><input class="field" name="callPhone" dir="ltr" inputmode="tel" value="${esc(me.callPhone||'')}" placeholder="+2499xxxxxxxx"></label>
+   <div class="wide photo-pick"><div class="avatar lg" id="profPhotoPrev">${avatarInner(me.avatar,me.name)}</div>
+    <div style="flex:1"><b>${L('صورة البروفايل','Profile photo')}</b>
+    <div class="hint">${L('تظهر في الشريط الجانبي ولوحة القيادة والمراسلة وكل التطبيق، وتتزامن لحظيًا.','Shown in the sidebar, dashboard, Messages and across the app, synced instantly.')}</div>
+    <input class="field" type="file" id="profPhoto" accept="image/*" style="margin-top:8px">
+    ${me.avatar?`<button type="button" class="btn btn-red btn-sm" id="profPhotoRemove" style="margin-top:8px">${L('إزالة الصورة','Remove photo')}</button>`:''}
+    </div></div>
+   <div class="modal-actions wide"><button class="btn btn-gold" style="flex:1;padding:14px">💾 ${L('حفظ البروفايل','Save profile')}</button></div>
+  </form></div>`;
+ let photoData=me.avatar||'',photoChanged=false;
+ const pf=$('#profPhoto');
+ pf.onchange=async()=>{try{photoData=await readPhoto(pf.files[0]);photoChanged=true;
+  $('#profPhotoPrev').innerHTML=avatarInner(photoData,me.name);$('#profPrev').innerHTML=avatarInner(photoData,me.name);chime('success');}
+  catch(err){toast('⚠️ '+err.message,true);}};
+ const pr=$('#profPhotoRemove');if(pr)pr.onclick=()=>{photoData='';photoChanged=true;
+  $('#profPhotoPrev').innerHTML=avatarInner('',me.name);$('#profPrev').innerHTML=avatarInner('',me.name);};
+ $('#profileForm').onsubmit=async e=>{
+  e.preventDefault();const f=e.target.elements;
+  const payload={name:f.name.value.trim(),specialty:f.specialty.value.trim(),whatsapp:f.whatsapp.value.trim(),callPhone:f.callPhone.value.trim()};
+  if(photoChanged)payload.avatar=photoData;
+  try{
+   if(localMode){const clean=v=>String(v||'').replace(/[^+0-9]/g,'').replace(/(?!^)\+/g,'');
+    payload.whatsapp=payload.whatsapp?clean(payload.whatsapp):'';payload.callPhone=payload.callPhone?clean(payload.callPhone):'';
+    if((payload.whatsapp&&!/^\+?[0-9]{7,15}$/.test(payload.whatsapp))||(payload.callPhone&&!/^\+?[0-9]{7,15}$/.test(payload.callPhone)))
+     throw new Error(L('رقم الهاتف غير صحيح','Invalid phone number'));
+    const users=localDB.users;const u=users.find(x=>x.id===me.id);
+    Object.assign(u,payload);localDB.users=users;Object.assign(me,payload);}
+   else{const r=await api('/me/profile',{method:'PUT',body:JSON.stringify(payload)});Object.assign(me,r.user);}
+   applyMeAvatar();buildNav();renderProfile();
+   toast('👤 '+L('حُفظ بروفايلك ويظهر الآن في كل التطبيق والمراسلة','Profile saved and now shown across the app and Messages'));
+  }catch(err){toast('⚠️ '+err.message,true);}
+ };
+}
+$('#profileBtn').onclick=()=>{page='profile';if(window.innerWidth<=880)closeSide();buildNav();render();};
+$('#profileChip').onclick=()=>{page='profile';buildNav();render();};
+$('#profileChip').style.cursor='pointer';
 $('#passBtn').onclick=()=>{
  $('#dlgBody').innerHTML=`<h2>تغيير كلمة المرور</h2><p>لحسابك الحالي: ${esc(me.username)}</p>
  <form class="form" id="passForm">
@@ -795,7 +874,7 @@ async function fetchChatUsers(){
  if(localMode){localDB.seed();
   const msgs=localMsgs();
   return localDB.users.filter(u=>u.active&&u.id!==me.id).map(u=>({id:u.id,username:u.username,name:u.name,role:u.role,
-   roleLabel:ROLES[u.role],avatar:u.avatar||'',unread:msgs.filter(m=>m.toId===me.id&&m.fromId===u.id&&!m.readAt).length}));}
+   roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',unread:msgs.filter(m=>m.toId===me.id&&m.fromId===u.id&&!m.readAt).length}));}
  const r=await api('/messages/users');return r.users;
 }
 async function refreshChatUsers(rerender=true){
@@ -833,15 +912,15 @@ async function renderMessages(keepThread){
  <div class="msg-grid">
   <div class="panel"><h3>👥 ${L('المسجلون في النظام','Registered users')} (${users.length})</h3>
    <div class="msg-users">${users.length?users.map(u=>`
-    <button class="msg-user ${u.id===window._chatWith?'on':''}" onclick="openChat('${esc(u.id)}')">
+    <div class="msg-user ${u.id===window._chatWith?'on':''}" role="button" tabindex="0" onclick="openChat('${esc(u.id)}')">
      <div class="avatar sm">${avatarInner(u.avatar,u.name)}</div>
-     <div><b>${esc(u.name)}</b><small>${esc(u.roleLabel||ROLES[u.role])}</small></div>
+     <div style="flex:1"><b>${esc(u.name)}</b><small>${esc(userMeta(u))}</small><div style="margin-top:5px">${contactBtns(u,true)}</div></div>
      ${u.unread?`<span class="unread">${u.unread}</span>`:''}
-    </button>`).join(''):`<div class="empty"><b>${L('لا مستخدمين آخرين بعد','No other users yet')}</b>${L('الأدمن يضيف المستخدمين من قسم المستخدمون والصلاحيات.','The admin adds users from Users & Permissions.')}</div>`}
+    </div>`).join(''):`<div class="empty"><b>${L('لا مستخدمين آخرين بعد','No other users yet')}</b>${L('الأدمن يضيف المستخدمين من قسم المستخدمون والصلاحيات.','The admin adds users from Users & Permissions.')}</div>`}
    </div></div>
   <div class="panel">
    ${other?`<div class="who-row" style="margin-bottom:12px"><div class="avatar">${avatarInner(other.avatar,other.name)}</div>
-    <div><b style="font-size:18px">${esc(other.name)}</b><div class="role" style="color:var(--muted);font-weight:850">${esc(other.roleLabel||ROLES[other.role])} • <span dir="ltr">@${esc(other.username)}</span></div></div></div>
+    <div style="flex:1"><b style="font-size:18px">${esc(other.name)}</b><div class="role" style="color:var(--muted);font-weight:850">${esc(userMeta(other))} • <span dir="ltr">@${esc(other.username)}</span></div><div style="margin-top:6px">${contactBtns(other)}</div></div></div>
    <div class="thread" id="thread"><div class="empty"><b>${L('جاري تحميل المحادثة…','Loading conversation…')}</b></div></div>
    <form class="composer" id="composer">
     <label class="btn btn-light" style="padding:13px 15px" title="${L('إرفاق ملف — كل الأنواع، حتى 4MB','Attach a file — all types, up to 4MB')}">📎

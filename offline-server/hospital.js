@@ -54,6 +54,8 @@ function initHospital(app, io, db) {
 
   try { db.exec('ALTER TABLE h_users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0'); } catch {}
   try { db.exec("ALTER TABLE h_users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"); } catch {}
+  for (const col of ['specialty','whatsapp','call_phone'])
+    try { db.exec(`ALTER TABLE h_users ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`); } catch {}
   db.exec("CREATE TABLE IF NOT EXISTS h_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')");
   db.exec(`CREATE TABLE IF NOT EXISTS h_messages (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_type TEXT NOT NULL DEFAULT '',
@@ -62,8 +64,9 @@ function initHospital(app, io, db) {
   const q = {
     userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
-    allUsers: db.prepare('SELECT id, username, name, role, active, avatar, created_at FROM h_users ORDER BY created_at'),
+    allUsers: db.prepare('SELECT id, username, name, role, active, avatar, specialty, whatsapp, call_phone, created_at FROM h_users ORDER BY created_at'),
     setAvatar: db.prepare('UPDATE h_users SET avatar=? WHERE id=?'),
+    setProfile: db.prepare('UPDATE h_users SET name=?, specialty=?, whatsapp=?, call_phone=? WHERE id=?'),
     getSetting: db.prepare('SELECT value FROM h_settings WHERE key=?'),
     setSetting: db.prepare('INSERT INTO h_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
     insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, created_at) VALUES (?,?,?,?,?,?,1,?,?)'),
@@ -87,8 +90,7 @@ function initHospital(app, io, db) {
     thread: db.prepare(`SELECT * FROM h_messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created_at LIMIT 300`),
     markRead: db.prepare('UPDATE h_messages SET read_at=? WHERE to_id=? AND from_id=? AND read_at IS NULL'),
     unread: db.prepare('SELECT from_id, COUNT(*) AS n FROM h_messages WHERE to_id=? AND read_at IS NULL GROUP BY from_id'),
-    messageUsers: db.prepare('SELECT id, username, name, role, avatar FROM h_users WHERE active=1 ORDER BY name'),
-    messageUsers: db.prepare('SELECT id, username, name, role, avatar FROM h_users WHERE active=1 ORDER BY name'),
+    messageUsers: db.prepare('SELECT id, username, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 ORDER BY name'),
   };
 
   if (q.countUsers.get().n === 0) {
@@ -98,7 +100,7 @@ function initHospital(app, io, db) {
   }
   seedIfEmpty(db, q);
 
-  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change, avatar: u.avatar || '' });
+  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
   const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? user.username : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
@@ -168,6 +170,14 @@ function initHospital(app, io, db) {
 
   const validAvatar = a => a === '' || (typeof a === 'string' && a.length <= 600000 &&
     /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(a));
+  const cleanPhone = v => String(v || '').replace(/[^+0-9]/g, '').replace(/(?!^)\+/g, '').slice(0, 20);
+  const validPhone = v => v === '' || /^\+?[0-9]{7,15}$/.test(v);
+  const profileOf = (body, cur = {}) => ({
+    name: body.name !== undefined ? String(body.name).trim().slice(0, 80) : (cur.name || ''),
+    specialty: body.specialty !== undefined ? String(body.specialty).trim().slice(0, 80) : (cur.specialty || ''),
+    whatsapp: body.whatsapp !== undefined ? (String(body.whatsapp).trim() ? cleanPhone(body.whatsapp) || 'INVALID' : '') : (cur.whatsapp || ''),
+    callPhone: body.callPhone !== undefined ? (String(body.callPhone).trim() ? cleanPhone(body.callPhone) || 'INVALID' : '') : (cur.call_phone || ''),
+  });
   const branding = () => { const r = q.getSetting.get('hospital_avatar'); return { avatar: r ? r.value : '' }; };
   /* صورة بروفايل المستشفى: تُقرأ قبل الدخول، ويغيّرها الأدمن فقط */
   app.get(base + '/branding', (req, res) => res.json({ ok: true, ...branding() }));
@@ -195,6 +205,21 @@ function initHospital(app, io, db) {
   });
   app.get(base + '/me', needAuth, (req, res) =>
     res.json({ ok: true, user: pub(req.hUser), roles: ROLES, write: WRITE[req.hUser.role] || [] }));
+  app.put(base + '/me/profile', needAuth, (req, res) => {
+    const p = profileOf(req.body || {}, req.hUser);
+    if (!p.name) return res.status(400).json({ ok: false, error: 'الاسم مطلوب' });
+    if (!validPhone(p.whatsapp) || !validPhone(p.callPhone))
+      return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح — اكتبه بالأرقام مع مفتاح الدولة إن أمكن' });
+    const avatar = (req.body || {}).avatar;
+    if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
+    q.setProfile.run(p.name, p.specialty, p.whatsapp, p.callPhone, req.hUser.id);
+    if (avatar !== undefined) q.setAvatar.run(avatar, req.hUser.id);
+    const user = pub(q.userById.get(req.hUser.id));
+    audit(req.hUser, 'profile.update', user.username);
+    broadcast('h:profile', { userId: user.id, ...user });
+    broadcast('h:users', { by: user.name });
+    res.json({ ok: true, user });
+  });
   app.get(base + '/state', needAuth, (req, res) => res.json({ ok: true, state: state() }));
   app.post(base + '/op', needAuth, (req, res) => {
     const r = applyOp(req.hUser, req.body);
@@ -207,30 +232,37 @@ function initHospital(app, io, db) {
     res.json({ ok: true, users: q.allUsers.all().map(pub), roles: ROLES }));
   app.post(base + '/users', needAuth, needAdmin, (req, res) => {
     const { username, name, role, password, avatar } = req.body || {};
+    const prof = profileOf(req.body || {});
     const un = String(username || '').trim().toLowerCase();
     if (!/^[a-z0-9_.-]{3,32}$/.test(un)) return res.status(400).json({ ok: false, error: 'اسم المستخدم: حروف إنجليزية وأرقام، 3 أحرف على الأقل' });
     if (!name || !String(name).trim()) return res.status(400).json({ ok: false, error: 'الاسم الكامل مطلوب' });
     if (!ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (!password || String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
+    if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
     if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
     q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 1, new Date().toISOString());
     if (avatar) q.setAvatar.run(avatar, id);
+    q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, id);
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
     broadcast('h:users', { by: req.hUser.name });
+    broadcast('h:profile', { userId: id, ...pub(q.userById.get(id)) });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
   });
   app.put(base + '/users/:id', needAuth, needAdmin, (req, res) => {
     const u = q.userById.get(req.params.id);
     if (!u) return res.status(404).json({ ok: false, error: 'المستخدم غير موجود' });
     const { name, role, active, password, avatar } = req.body || {};
+    const prof = profileOf(req.body || {}, u);
     if (role && !ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (u.id === req.hUser.id && (active === false || (role && role !== 'admin')))
       return res.status(400).json({ ok: false, error: 'لا تستطيع تعطيل حسابك أو إنزال صلاحيتك' });
     if (password && String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
     if (avatar !== undefined && !validAvatar(avatar)) return res.status(400).json({ ok: false, error: 'صورة بروفايل غير صالحة أو كبيرة جدًا' });
+    if (!prof.name) return res.status(400).json({ ok: false, error: 'الاسم مطلوب' });
+    if (!validPhone(prof.whatsapp) || !validPhone(prof.callPhone)) return res.status(400).json({ ok: false, error: 'رقم الهاتف غير صحيح' });
     q.updateUser.run(name ? String(name).trim() : u.name, role || u.role,
       active === undefined ? u.active : (active ? 1 : 0), u.id);
     if (password) {
@@ -241,9 +273,10 @@ function initHospital(app, io, db) {
     if (active === false) q.deleteUserSessions.run(u.id);
     if (active === false || password || (role && role !== u.role)) kickUser(u.id);
     if (avatar !== undefined) q.setAvatar.run(avatar, u.id);
+    q.setProfile.run(prof.name, prof.specialty, prof.whatsapp, prof.callPhone, u.id);
     audit(req.hUser, 'users.update', u.username);
     broadcast('h:users', { by: req.hUser.name });
-    broadcast('h:profile', { userId: u.id, avatar: avatar !== undefined ? avatar : (u.avatar || ''), name: name ? String(name).trim() : u.name });
+    broadcast('h:profile', { userId: u.id, ...pub(q.userById.get(u.id)) });
     res.json({ ok: true, user: pub(q.userById.get(u.id)) });
   });
   app.delete(base + '/users/:id', needAuth, needAdmin, (req, res) => {
@@ -269,7 +302,7 @@ function initHospital(app, io, db) {
     res.json({ ok: true, maxFile: MAX_FILE, users: q.messageUsers.all()
       .filter(u => u.id !== req.hUser.id)
       .map(u => ({ id: u.id, username: u.username, name: u.name, role: u.role,
-        roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', unread: unread[u.id] || 0 })) });
+        roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0 })) });
   });
   app.get(base + '/messages', needAuth, (req, res) => {
     const withId = String(req.query.with || '');

@@ -144,8 +144,28 @@ async function main() {
   assert.strictEqual(r.status, 401, 'مراسلة دون دخول قُبلت');
   assert(page.includes('renderMessages') && page.includes('printGeneric'), 'واجهة المراسلة/طباعة المستندات غير موجودة');
 
+  // بروفايل أي مستخدم بنفسه: اسم وتخصص وواتساب ومكالمات وصورة، وبث لحظي وظهور في المراسلة
+  const selfProfEv = new Promise(res => sDesk.on('h:profile', p => { if (p.userId === docRow.id && p.specialty === 'باطنية') res(p); }));
+  r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({
+    name: 'د. اختبار محدث', specialty: 'باطنية', whatsapp: '+249 912 345 678', callPhone: '0912345678', avatar: png }) }, doc.token);
+  assert.strictEqual(r.body.ok, true, 'تحديث بروفايل المستخدم بنفسه فشل: ' + JSON.stringify(r.body));
+  assert.strictEqual(r.body.user.whatsapp, '+249912345678');
+  assert.strictEqual(r.body.user.callPhone, '0912345678');
+  const spev = await selfProfEv;
+  assert.strictEqual(spev.name, 'د. اختبار محدث', 'بث البروفايل لم يصل العميل الآخر');
+  r = await call('/api/hospital/messages/users', {}, desk.token);
+  const docInChat = r.body.users.find(u => u.id === docRow.id);
+  assert(docInChat && docInChat.specialty === 'باطنية' && docInChat.whatsapp === '+249912345678' && docInChat.callPhone === '0912345678' && docInChat.avatar === png,
+    'بيانات البروفايل لا تظهر في المراسلة');
+  r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({ whatsapp: 'abc' }) }, doc.token);
+  assert.strictEqual(r.status, 400, 'رقم واتساب غير صحيح قُبل');
+  r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({ name: 'x' }) });
+  assert.strictEqual(r.status, 401, 'بروفايل دون دخول قُبل');
+  assert(page.includes('renderProfile') && page.includes('contactBtns') && page.includes('wa.me') && page.includes('رقم واتساب') && page.includes('رقم المكالمات'),
+    'واجهة البروفايل وأزرار التواصل غير موجودة');
+
   sDoc.disconnect(); sDesk.disconnect();
-  console.log('✅ كل اختبارات مستشفى الزهراء نجحت: دخول، مستخدمون، صلاحيات، مزامنة، منع تكرار، صور بروفايل وبثها');
+  console.log('✅ كل اختبارات مستشفى الزهراء نجحت: دخول، مستخدمون، صلاحيات، مزامنة، منع تكرار، صور بروفايل وبثها، بروفايل ذاتي وتخصص وأرقام تواصل');
   server.close();
   process.exit(0);
 }
