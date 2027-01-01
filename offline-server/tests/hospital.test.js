@@ -433,21 +433,21 @@ async function main() {
   /* ===== قائمة الأطباء: كل طبيب مسجل يظهر تلقائيًا ===== */
   const doctorsOf = async () => (await call('/api/hospital/state', {}, adminToken)).body.state.doctors;
   let docs = await doctorsOf();
-  const regDoc = docs.find(d => d.email === 'doctor1@test.local');
+  const regDoc = docs.find(d => d.name === 'د. اختبار محدث');
   assert(regDoc && regDoc.registered && regDoc.name === 'د. اختبار محدث' && regDoc.specialty === 'باطنية', 'الطبيب المضاف يدويًا كحساب لا يظهر في قائمة الأطباء');
-  assert.strictEqual(docs.filter(d => d.email === 'doctor1@test.local').length, 1, 'الطبيب المسجل مكرر في القائمة');
+  assert.strictEqual(docs.filter(d => d.name === 'د. اختبار محدث').length, 1, 'الطبيب المسجل مكرر في القائمة');
   // تسجيل ذاتي كطبيب: معلّق لا يظهر، وبعد موافقة الأدمن يظهر فورًا
   r = await call('/api/hospital/register', { method: 'POST', body: JSON.stringify({
     email: 'docreg1@test.local', name: 'د. مسجل ذاتيًا', role: 'doctor', password: 'docreg123',
     specialty: 'عظام', callPhone: '+249955500011' }) });
   assert.strictEqual(r.body.ok, true, 'تسجيل الطبيب الذاتي فشل');
   docs = await doctorsOf();
-  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'طبيب معلّق ظهر قبل موافقة الأدمن');
+  assert(!docs.some(d => d.name === 'د. مسجل ذاتيًا'), 'طبيب معلّق ظهر قبل موافقة الأدمن');
   const docRegRow = (await call('/api/hospital/users', {}, adminToken)).body.users.find(u => u.email === 'docreg1@test.local');
   r = await call('/api/hospital/users/' + docRegRow.id + '/approve', { method: 'POST', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
   assert.strictEqual(r.body.ok, true, 'موافقة الطبيب فشلت');
   docs = await doctorsOf();
-  const approvedDoc = docs.find(d => d.email === 'docreg1@test.local');
+  const approvedDoc = docs.find(d => d.name === 'د. مسجل ذاتيًا');
   assert(approvedDoc && approvedDoc.specialty === 'عظام' && approvedDoc.phone === '+249955500011',
     'الطبيب المعتمد لا يظهر في قائمة الأطباء بتخصصه وهاتفه');
   // تعديل بروفايل الطبيب ينعكس في القائمة
@@ -455,7 +455,7 @@ async function main() {
   r = await call('/api/hospital/me/profile', { method: 'PUT', body: JSON.stringify({ specialty: 'عظام ومفاصل' }) }, docReg.token);
   assert.strictEqual(r.body.ok, true, 'تعديل بروفايل الطبيب فشل');
   docs = await doctorsOf();
-  assert.strictEqual(docs.find(d => d.email === 'docreg1@test.local').specialty, 'عظام ومفاصل', 'تخصص البروفايل لم ينعكس في قائمة الأطباء');
+  assert.strictEqual(docs.find(d => d.name === 'د. مسجل ذاتيًا').specialty, 'عظام ومفاصل', 'تخصص البروفايل لم ينعكس في قائمة الأطباء');
   // حذف طبيب مسجل من القائمة مرفوض، وإضافة يدوية مكررة مرفوضة
   r = await hop(adminToken, 'doctors', 'delete', undefined, approvedDoc.id);
   assert.strictEqual(r.body.ok, false, 'حُذف طبيب مسجل من قائمة الأطباء');
@@ -465,15 +465,15 @@ async function main() {
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'nurse' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'بقي في قائمة الأطباء بعد تغيير دوره لممرض');
+  assert(!docs.some(d => d.name === 'د. مسجل ذاتيًا'), 'بقي في قائمة الأطباء بعد تغيير دوره لممرض');
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'PUT', body: JSON.stringify({ role: 'doctor' }) }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(docs.some(d => d.email === 'docreg1@test.local'), 'لم يعد لقائمة الأطباء بعد إعادته طبيبًا');
+  assert(docs.some(d => d.name === 'د. مسجل ذاتيًا'), 'لم يعد لقائمة الأطباء بعد إعادته طبيبًا');
   r = await call('/api/hospital/users/' + docRegRow.id, { method: 'DELETE' }, adminToken);
   assert.strictEqual(r.body.ok, true);
   docs = await doctorsOf();
-  assert(!docs.some(d => d.email === 'docreg1@test.local'), 'بقي في قائمة الأطباء بعد حذف حسابه');
+  assert(!docs.some(d => d.name === 'د. مسجل ذاتيًا'), 'بقي في قائمة الأطباء بعد حذف حسابه');
   // أيقونة كلمة السر رسمية: عين وخط SVG فقط، لا قرد ولا إيموجي عين
   assert(!page.includes('🙈') && !page.includes('👁'), 'أيقونة القرد/العين الإيموجي ما زالت في الواجهة');
   assert(page.includes('eyeSVG') && page.includes('<line x1="4" y1="4" x2="20" y2="20"/>'),

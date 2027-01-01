@@ -161,7 +161,7 @@ function initHospital(app, io, db) {
     deleteUpload: db.prepare('DELETE FROM h_uploads WHERE id=?'),
     deleteUploadChunks: db.prepare('DELETE FROM h_upload_chunks WHERE upload_id=?'),
     messageById: db.prepare('SELECT * FROM h_messages WHERE id=?'),
-    messageUsers: db.prepare("SELECT id, email, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
+    messageUsers: db.prepare("SELECT id, name, role, avatar, specialty, whatsapp, call_phone FROM h_users WHERE active=1 AND status='approved' ORDER BY name"),
   };
 
   if (q.countUsers.get().n === 0) {
@@ -177,7 +177,7 @@ function initHospital(app, io, db) {
   seedIfEmpty(db, q);
 
   const pub = u => u && ({ id: u.id, email: u.email || '', name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, status: u.status || 'approved', mustChange: !!u.must_change, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '' });
-  const pubProfile = u => { const p = pub(u); if (p) { delete p.status; delete p.mustChange; } return p; };
+  const pubProfile = u => { const p = pub(u); if (p) { delete p.status; delete p.mustChange; delete p.email; } return p; }; /* الإيميل لصاحبه والأدمن فقط */
   const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? (user.email || user.username) : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
@@ -262,7 +262,7 @@ function initHospital(app, io, db) {
       const item = {
         ...(prev || {}),
         id: prev ? prev.id : 'user-' + u.id,
-        userId: u.id, email: u.email || '', registered: true, adoptedManual,
+        userId: u.id, registered: true, adoptedManual,
         name: u.name,
         specialty: u.specialty || (prev && prev.specialty) || '',
         department: (prev && prev.department) || '',
@@ -331,7 +331,7 @@ function initHospital(app, io, db) {
               db.exec('ROLLBACK');
               return { ok: false, error: 'هذا الطبيب مسجل في النظام ويظهر في قائمة الأطباء تلقائيًا — لا حاجة لإضافته يدويًا' };
             }
-            if (clash) { item.userId = clash.id; item.email = clash.email || ''; item.registered = true; item.adoptedManual = true; }
+            if (clash) { item.userId = clash.id; delete item.email; item.registered = true; item.adoptedManual = true; }
           }
         }
         /* صلاحيات على مستوى الحقل والانتقال */
@@ -803,7 +803,7 @@ function initHospital(app, io, db) {
     for (const r of q.unread.all(req.hUser.id)) unread[r.from_id] = r.n;
     res.json({ ok: true, users: q.messageUsers.all()
       .filter(u => u.id !== req.hUser.id)
-      .map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role,
+      .map(u => ({ id: u.id, name: u.name, role: u.role,
         roleLabel: ROLES[u.role] || u.role, avatar: u.avatar || '', specialty: u.specialty || '', whatsapp: u.whatsapp || '', callPhone: u.call_phone || '', unread: unread[u.id] || 0 })) });
   });
   app.get(base + '/messages', needAuth, (req, res) => {

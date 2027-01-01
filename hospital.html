@@ -675,7 +675,7 @@ function syncLocalDoctors(){
   if(isDoctor){
    let adopted=!!(prev&&prev.adoptedManual);
    if(!prev){prev=data.doctors.find(d=>!d.userId&&norm(d.name)===norm(u.name));adopted=!!prev;}
-   const item={...(prev||{}),id:prev?prev.id:'user-'+u.id,userId:u.id,email:u.email,
+   const item={...(prev||{}),id:prev?prev.id:'user-'+u.id,userId:u.id,
     registered:true,adoptedManual:adopted,name:u.name,
     specialty:u.specialty||(prev&&prev.specialty)||'',department:(prev&&prev.department)||'',
     phone:u.callPhone||u.whatsapp||(prev&&prev.phone)||'',whatsapp:u.whatsapp||'',
@@ -1399,7 +1399,7 @@ function saveLocalMsgs(v){localStorage.setItem('zahraa_local_msgs',JSON.stringif
 async function fetchChatUsers(){
  if(localMode){localDB.seed();
   const msgs=localMsgs();
-  return localDB.users.filter(u=>u.active&&(u.status||'approved')==='approved'&&u.id!==me.id).map(u=>({id:u.id,email:u.email,name:u.name,role:u.role,
+  return localDB.users.filter(u=>u.active&&(u.status||'approved')==='approved'&&u.id!==me.id).map(u=>({id:u.id,name:u.name,role:u.role,
    roleLabel:ROLES[u.role],avatar:u.avatar||'',specialty:u.specialty||'',whatsapp:u.whatsapp||'',callPhone:u.callPhone||'',unread:msgs.filter(m=>m.toId===me.id&&m.fromId===u.id&&!m.readAt).length}));}
  const r=await api('/messages/users');return r.users;
 }
@@ -1498,7 +1498,7 @@ async function renderMessages(keepThread){
    </div></div>
   <div class="panel">
    ${other?`<div class="who-row" style="margin-bottom:12px"><div class="avatar">${avatarInner(other.avatar,other.name)}</div>
-    <div style="flex:1"><b style="font-size:18px">${esc(other.name)}</b><div class="role" style="color:var(--muted);font-weight:850">${esc(userMeta(other))} • <span dir="ltr">${esc(other.email)}</span></div><div style="margin-top:6px">${contactBtns(other)}</div></div></div>
+    <div style="flex:1"><b style="font-size:18px">${esc(other.name)}</b><div class="role" style="color:var(--muted);font-weight:850">${esc(userMeta(other))}</div><div style="margin-top:6px">${contactBtns(other)}</div></div></div>
    <div class="thread" id="thread"><div class="empty"><b>${L('جاري تحميل المحادثة…','Loading conversation…')}</b></div></div>
    <form class="composer" id="composer">
     <label class="btn btn-light" style="padding:13px 15px" title="${L('إرفاق ملف — كل الأنواع وبأي حجم','Attach a file — all types, any size')}">${icon('paperclip')} 
