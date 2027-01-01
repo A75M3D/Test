@@ -127,7 +127,7 @@ aside.open{transform:none;box-shadow:0 0 60px rgba(0,0,0,.4)}.menuBtn{display:in
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=> (crypto.randomUUID?crypto.randomUUID():'id-'+Date.now()+'-'+Math.random().toString(36).slice(2,10));
-const today=()=>new Date().toISOString().slice(0,10);
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 const money=n=>Number(n||0).toLocaleString('ar-EG');
 const ROLES={admin:'مدير النظام',doctor:'طبيب',nurse:'ممرض',pharmacist:'صيدلي',lab:'فني مختبر',radiology:'فني أشعة',reception:'استقبال',accountant:'محاسب'};
 const COLS=['patients','appointments','doctors','departments','visits','prescriptions','medicines','labOrders','radiologyOrders','invoices','payments','rooms','beds','admissions','emergencies'];
@@ -180,7 +180,7 @@ const localDB={
 async function api(path,opts={}){
  const res=await fetch('/api/hospital'+path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}});
  const body=await res.json().catch(()=>({}));
- if(!res.ok)throw new Error(body.error||'خطأ في السيرفر');
+ if(!res.ok){const e=new Error(body.error||'خطأ في السيرفر');e.status=res.status;throw e;}
  return body;
 }
 
@@ -193,9 +193,9 @@ $('#loginForm').addEventListener('submit',async e=>{
   token=r.token;localStorage.setItem('zahraa_token',token);me=r.user;writeCols=r.write||[];localMode=false;
   await enterApp();
  }catch(err){
-  if(err instanceof TypeError){ /* لا سيرفر: وضع محلي */
+  if(err instanceof TypeError||err.status===404||err.status===405){ /* لا سيرفر (GitHub Pages): وضع محلي */
    localDB.seed();const u=localDB.users.find(x=>x.username===username&&x.password===password&&x.active);
-   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role]};writeCols=COLS.slice();localMode=true;state=localDB.data;await enterApp();}
+   if(u){me={id:u.id,username:u.username,name:u.name,role:u.role,roleLabel:ROLES[u.role]};writeCols=({admin:COLS,doctor:['visits','prescriptions','labOrders','radiologyOrders','admissions','emergencies','appointments'],nurse:['visits','admissions','emergencies','beds','appointments'],pharmacist:['medicines','prescriptions'],lab:['labOrders'],radiology:['radiologyOrders'],reception:['patients','appointments','emergencies','admissions'],accountant:['invoices','payments']}[u.role]||[]);localMode=true;state=localDB.data;await enterApp();}
    else showLoginErr('اسم المستخدم أو كلمة المرور غير صحيحة');
   }else showLoginErr(err.message);
  }finally{btn.disabled=false;btn.textContent='تسجيل الدخول';}
@@ -208,7 +208,7 @@ async function enterApp(){
  buildNav();
  if(localMode){setConn('🟠 وضع محلي — هذا الجهاز فقط','local');render();return;}
  try{const r=await api('/state');state=r.state;}catch{}
- connectSocket();flushQueue();render();
+ connectSocket();flushQueue();render();if(me.mustChange){toast('🔐 غيّر كلمة مرور الأدمن الأولى الآن');$('#passBtn').click();}
 }
 function connectSocket(){
  if(typeof io==='undefined'){setConn('🟠 متصل — تحديث عند إعادة الفتح','local');return;}
@@ -248,7 +248,7 @@ async function flushQueue(){
  if(!queue.length&&pending.length)toast('✅ أُرسلت العمليات المحفوظة للسيرفر');
 }
 $('#logoutBtn').onclick=async()=>{try{if(!localMode)await api('/logout',{method:'POST'});}catch{}
- token='';localStorage.removeItem('zahraa_token');if(socket)socket.disconnect();location.reload();};
+ token='';localStorage.removeItem('zahraa_token');localStorage.removeItem('zahraa_queue');if(socket)socket.disconnect();location.reload();};
 $('#soundBtn').onclick=()=>{soundOn=!soundOn;localStorage.setItem('zahraa_sound',soundOn?'1':'0');
  $('#soundBtn').textContent=soundOn?'🔔 الصوت: يعمل':'🔕 الصوت: صامت';if(soundOn)beep();};
 $('#menuBtn').onclick=()=>$('#side').classList.toggle('open');
@@ -295,7 +295,7 @@ function tableHTML(col,rows,actions=true){
  const m=MODULES[col];
  return `<div class="tblwrap"><table><thead><tr>${m.cols.map(c=>`<th>${fieldLabel(col,c)}</th>`).join('')}${actions?'<th>إجراءات</th>':''}</tr></thead><tbody>
  ${rows.map(r=>`<tr>${m.cols.map(c=>`<td>${c==='status'||c==='triage'?pill(r[c]):esc(c==='amount'||c==='price'?money(r[c]):r[c])}</td>`).join('')}
- ${actions?`<td style="white-space:nowrap">${canWrite(col)?`<button class="btn btn-light btn-sm" onclick="editItem('${col}','${r.id}')">تعديل</button> <button class="btn btn-red btn-sm" onclick="delItem('${col}','${r.id}')">حذف</button>`:'<span class="pill">عرض فقط</span>'}</td>`:''}</tr>`).join('')}
+ ${actions?`<td style="white-space:nowrap">${canWrite(col)?`<button class="btn btn-light btn-sm" onclick="editItem('${col}','${esc(r.id)}')">تعديل</button> <button class="btn btn-red btn-sm" onclick="delItem('${col}','${esc(r.id)}')">حذف</button>`:'<span class="pill">عرض فقط</span>'}</td>`:''}</tr>`).join('')}
  </tbody></table></div>`;
 }
 function renderModule(col){
@@ -447,7 +447,7 @@ $('#passBtn').onclick=()=>{
 (async()=>{
  if(!token)return;
  try{const r=await api('/me');me=r.user;writeCols=r.write||[];localMode=false;await enterApp();}
- catch{token='';localStorage.removeItem('zahraa_token');}
+ catch{token='';localStorage.removeItem('zahraa_token');localStorage.removeItem('zahraa_queue');}
 })();
 </script>
 </body>

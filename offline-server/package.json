@@ -9,7 +9,7 @@
   "name": "city-mall-offline-server",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/server.test.js"
+    "test": "node tests/server.test.js && node tests/hospital.test.js"
   },
   "version": "1.0.0",
   "engines": {

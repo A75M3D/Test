@@ -43,7 +43,7 @@ function verifyPassword(password, salt, hash) {
 function initHospital(app, io, db) {
   db.exec(`
   CREATE TABLE IF NOT EXISTS h_users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
-    role TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+    role TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS h_sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS h_entities (collection TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
     updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (collection, id));
@@ -52,13 +52,14 @@ function initHospital(app, io, db) {
     username TEXT, action TEXT NOT NULL, detail TEXT);
   `);
 
+  try { db.exec('ALTER TABLE h_users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0'); } catch {}
   const q = {
     userByName: db.prepare('SELECT * FROM h_users WHERE username = ?'),
     userById: db.prepare('SELECT * FROM h_users WHERE id = ?'),
     allUsers: db.prepare('SELECT id, username, name, role, active, created_at FROM h_users ORDER BY created_at'),
-    insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, created_at) VALUES (?,?,?,?,?,?,1,?)'),
+    insertUser: db.prepare('INSERT INTO h_users (id, username, name, role, salt, hash, active, must_change, created_at) VALUES (?,?,?,?,?,?,1,?,?)'),
     updateUser: db.prepare('UPDATE h_users SET name=?, role=?, active=? WHERE id=?'),
-    setPassword: db.prepare('UPDATE h_users SET salt=?, hash=? WHERE id=?'),
+    setPassword: db.prepare('UPDATE h_users SET salt=?, hash=?, must_change=0 WHERE id=?'),
     deleteUser: db.prepare('DELETE FROM h_users WHERE id=?'),
     countUsers: db.prepare('SELECT COUNT(*) AS n FROM h_users'),
     insertSession: db.prepare('INSERT INTO h_sessions (token, user_id, created_at) VALUES (?,?,?)'),
@@ -77,12 +78,12 @@ function initHospital(app, io, db) {
 
   if (q.countUsers.get().n === 0) {
     const { salt, hash } = hashPassword(DEFAULT_ADMIN.password);
-    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.username, DEFAULT_ADMIN.name, 'admin', salt, hash, new Date().toISOString());
+    q.insertUser.run(crypto.randomUUID(), DEFAULT_ADMIN.username, DEFAULT_ADMIN.name, 'admin', salt, hash, 1, new Date().toISOString());
     console.log('🏥 مستشفى الزهراء: أُنشئ حساب الأدمن الأول (admin) — غيّر كلمة المرور بعد أول دخول.');
   }
   seedIfEmpty(db, q);
 
-  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active });
+  const pub = u => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleLabel: ROLES[u.role] || u.role, active: !!u.active, mustChange: !!u.must_change });
   const audit = (user, action, detail) => { try { q.audit.run(new Date().toISOString(), user ? user.username : null, action, detail || ''); } catch {} };
 
   function authUser(token) {
@@ -103,6 +104,8 @@ function initHospital(app, io, db) {
   const broadcast = (event, payload) => ns.emit(event, payload);
 
   function applyOp(user, op) {
+    user = q.userById.get(user.id); /* إعادة تحقق: المعطَّل أو المنزَّل دوره لا يكتب عبر سوكت قديم */
+    if (!user || !user.active) return { ok: false, error: 'الحساب معطَّل — سجّل الدخول من جديد' };
     if (!op || typeof op.opId !== 'string' || !op.opId) return { ok: false, error: 'عملية غير صالحة' };
     if (q.seenOp.get(op.opId)) return { ok: true, duplicate: true };
     const col = op.collection;
@@ -114,11 +117,12 @@ function initHospital(app, io, db) {
       let item = null;
       if (op.action === 'upsert') {
         item = op.item;
-        if (!item || typeof item.id !== 'string' || !item.id) { db.exec('ROLLBACK'); return { ok: false, error: 'بيانات غير صالحة' }; }
+        if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id)) { db.exec('ROLLBACK'); return { ok: false, error: 'معرّف عنصر غير صالح' }; }
+        for (const k of ['amount','qty','price','discount','age','low']) if (item[k] !== undefined && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) { db.exec('ROLLBACK'); return { ok: false, error: 'قيمة رقمية غير صالحة: ' + k }; }
         item = { ...item, updatedAt: now, updatedBy: user.username };
         q.upsertEntity.run(col, item.id, JSON.stringify(item), now);
       } else if (op.action === 'delete') {
-        if (typeof op.itemId !== 'string') { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
+        if (typeof op.itemId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(op.itemId)) { db.exec('ROLLBACK'); return { ok: false, error: 'عنصر غير محدد' }; }
         q.deleteEntity.run(now, col, op.itemId);
         item = { id: op.itemId };
       } else { db.exec('ROLLBACK'); return { ok: false, error: 'إجراء غير معروف' }; }
@@ -177,7 +181,7 @@ function initHospital(app, io, db) {
     if (q.userByName.get(un)) return res.status(409).json({ ok: false, error: 'اسم المستخدم موجود من قبل' });
     const { salt, hash } = hashPassword(password);
     const id = crypto.randomUUID();
-    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, new Date().toISOString());
+    q.insertUser.run(id, un, String(name).trim(), role, salt, hash, 0, new Date().toISOString());
     audit(req.hUser, 'users.create', `${un} (${ROLES[role]})`);
     broadcast('h:users', { by: req.hUser.name });
     res.json({ ok: true, user: pub(q.userById.get(id)) });
@@ -189,10 +193,10 @@ function initHospital(app, io, db) {
     if (role && !ROLES[role]) return res.status(400).json({ ok: false, error: 'دور غير معروف' });
     if (u.id === req.hUser.id && (active === false || (role && role !== 'admin')))
       return res.status(400).json({ ok: false, error: 'لا تستطيع تعطيل حسابك أو إنزال صلاحيتك' });
+    if (password && String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
     q.updateUser.run(name ? String(name).trim() : u.name, role || u.role,
       active === undefined ? u.active : (active ? 1 : 0), u.id);
     if (password) {
-      if (String(password).length < 6) return res.status(400).json({ ok: false, error: 'كلمة المرور 6 أحرف على الأقل' });
       const { salt, hash } = hashPassword(password);
       q.setPassword.run(salt, hash, u.id);
       q.deleteUserSessions.run(u.id);
